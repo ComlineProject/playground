@@ -762,10 +762,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"comline-examples@git+https://github.com/ComlineProject/examples.git#f63894988ea2cc5db98ff97cc0fbdfceb5af6bb7":
+"comline-examples@git+https://github.com/ComlineProject/examples.git#546e71f43397960735de8511efdb9da94bcfc791":
   version: 0.0.0
-  resolution: "comline-examples@https://github.com/ComlineProject/examples.git#commit=f63894988ea2cc5db98ff97cc0fbdfceb5af6bb7"
-  checksum: 10c0/8659fdb337f52f30bf55f4c0eb185b0937e6ea819a078ba6c07ba3bc3e00b89f8349e337e596e8d8b9410041fd538e0523bc0d7e8487e8cabb1b010e2ac02f0e
+  resolution: "comline-examples@https://github.com/ComlineProject/examples.git#commit=546e71f43397960735de8511efdb9da94bcfc791"
+  checksum: 10c0/4a27800a0783788466914403dcaccecd07e523c2250a1dee5cc2f0ffbc13a918cfaa36a1a6fc5038edad83be9f6577ff680018a9ec631c6016b05ca07e2ce66a
   languageName: node
   linkType: hard
 
@@ -792,7 +792,7 @@ __metadata:
     "@codemirror/view": "npm:^6.34.0"
     "@lezer/highlight": "npm:^1.2.3"
     "@types/node": "npm:^20.19.43"
-    comline-examples: "git+https://github.com/ComlineProject/examples.git#f63894988ea2cc5db98ff97cc0fbdfceb5af6bb7"
+    comline-examples: "git+https://github.com/ComlineProject/examples.git#546e71f43397960735de8511efdb9da94bcfc791"
     comline-web-kit: "workspace:*"
     linkedom: "npm:^0.18.13"
     tsx: "npm:^4.23.13"
