@@ -28,13 +28,14 @@ use wasm_bindgen::prelude::*;
 use comline_core::package::config::ir::context::ProjectContext;
 use comline_core::package::config::ir::frozen::FrozenUnit as ConfigUnit;
 use comline_core::package::config::ir::interpreter::ProjectInterpreter;
-use comline_core::schema::idl::annotations::{FramingValue, DEFAULT_FORMAT, IMPLICIT_FRAMING};
+use comline_core::schema::idl::annotations::{EnvelopeValue, DEFAULT_FORMAT, IMPLICIT_ENVELOPE};
 use comline_core::schema::idl::grammar::Declaration;
 use comline_core::schema::ir::compiler::interpreter::incremental::IncrementalInterpreter;
 use comline_core::schema::ir::context::SchemaContext;
 use comline_core::schema::ir::frozen::schema_ir_hash;
 use comline_core::schema::ir::frozen::types::{PrimitiveType, TypeRef as FrozenType};
 use comline_core::schema::ir::frozen::unit::FrozenUnit;
+use comline_core::schema::ir::frozen::unit_items;
 use comline_core::schema::ir::validation;
 use comline_core::utils::codemap::CodeMap;
 
@@ -46,7 +47,7 @@ use comline_codegen::{GenerateRequest, Mode, PackageMeta};
 
 use comline_language_server::analysis::diagnostics::generate_diagnostics;
 use comline_core::schema::ir::package_wire::apply_package_wire;
-use comline_language_server::handlers::{completion, hover as hover_h, semantic_tokens};
+use comline_language_server::handlers::{completion, hovers::ids as hover_h, semantic_tokens};
 use comline_language_server::parser;
 use comline_language_server::util::byte_range_to_lsp_range;
 
@@ -56,8 +57,8 @@ use lsp_types::{Diagnostic, DiagnosticSeverity, Position, Range, Url};
 /// `ProjectContext` we can push schema contexts onto. Generation targets are
 /// chosen in the UI, not here.
 ///
-/// It states no `wire` or `handshake`, so the playground's package takes
-/// core's defaults, `datagram@3` and `comline@2`. `comline@2` identifies a
+/// It states no `wire`, so the playground's package takes core's defaults,
+/// `comline.call@3` and `comline.handshake@2`. `comline.handshake@2` identifies a
 /// package by its `id`, which `comline build` writes into a real package's
 /// config.idp; the playground has no disk to write one to, so every
 /// playground package shares this fixed one ([`PACKAGE_ID`]). A fixed id
@@ -484,9 +485,9 @@ fn check_path(path: &str) -> Result<(), &'static str> {
 }
 
 /// The request for `target` and `mode` over the whole file set, with its
-/// encodings filled the way `comline generation` fills them: the official
+/// wire filled the way `comline generation` fills it: the official
 /// mappings, then what the playground's package declares (nothing: its
-/// packages are in memory, and core refuses `encodings` there), with no
+/// packages are in memory, and core refuses `wire.declares` there), with no
 /// `comline.toml` overrides.
 fn generate_request(files: JsValue, target: &str, mode: &str) -> Result<GenerateRequest, String> {
     let files: Vec<FileInput> =
@@ -536,21 +537,25 @@ fn request_for(files: &[FileInput], target: &str, mode: &str) -> Result<Generate
         // shows the blocking form.
         async_api: false,
         // Filled just below.
-        encodings: Default::default(),
+        wire: Default::default(),
         facts: None,
+        // The playground's package has no dependencies; `std` is left out
+        // of both, as a sender predating them leaves it.
+        dependencies: Vec::new(),
+        provenance: Default::default(),
     };
-    comline_codegen::encodings::fill(
+    comline_codegen::wire::fill(
         &mut req,
-        comline_core::encodings::official::units(),
+        comline_core::wire::official::units(),
         &declared,
         &Default::default(),
     )
     .map_err(|e| format!("{e:#}"))?;
-    // Wire numbers and the rest of `comline@2`'s facts, for a package that
+    // Wire numbers and the rest of `comline.handshake@2`'s facts, for a package that
     // needs them (the default one does). `comline generation` reads them from
     // the package's history; a playground package has none, so they're a
     // first version's.
-    if comline_codegen::facts::needed(&req.schemas, &req.encodings) {
+    if comline_codegen::facts::needed(&req.schemas, &req.wire) {
         req.facts = Some(first_facts(&context)?);
     }
     Ok(req)
@@ -573,7 +578,7 @@ fn first_facts(context: &ProjectContext) -> Result<comline_codegen::facts::Packa
 /// one with full project context (so `use` across files resolves) and validate
 /// it.
 ///
-/// The package's framing and handshake (its own, or core's defaults) are
+/// The package's envelope and handshake (its own, or core's defaults) are
 /// frozen into every protocol that doesn't write one, as `comline build`
 /// does, so the IR, the description and the generated code all show what
 /// the wire runs.
@@ -587,14 +592,14 @@ fn interpret_project(files: &[FileInput]) -> Interpreted {
         )
         .expect("static congregation interprets"),
     );
-    // The encodings the package declares, for `encodings::fill`. The
-    // congregation is in memory, so it declares none: core reads an
-    // encoding's profile from the package directory.
+    // The wire entries the package declares, for `wire::fill`. The
+    // congregation is in memory, so it declares none: core reads a wire
+    // entry's profile from the package directory.
     let declared: Vec<ConfigUnit> = context
         .config_frozen
         .iter()
         .flatten()
-        .filter(|u| matches!(u, ConfigUnit::Encoding { .. }))
+        .filter(|u| matches!(u, ConfigUnit::WireDeclaration { .. }))
         .cloned()
         .collect();
 
@@ -646,7 +651,7 @@ fn interpret_project(files: &[FileInput]) -> Interpreted {
             Some(units)
         })
         .collect();
-    // The package's framing and handshake, into every protocol that doesn't
+    // The package's envelope and handshake, into every protocol that doesn't
     // write one: the handshake is one for the package, so all the files at
     // once.
     let mut frozen: Vec<(usize, Vec<FrozenUnit>)> = frozen
@@ -739,7 +744,7 @@ struct Interpreted {
     /// `(namespace-path, units)` for every file that froze — the shape
     /// `comline-codegen` wants.
     schemas: Vec<(String, Vec<FrozenUnit>)>,
-    /// The encodings the package declares.
+    /// The wire entries the package declares.
     declared: Vec<ConfigUnit>,
     /// The package as a build would hold it, each parsed file's schema
     /// context with its frozen units.
@@ -816,10 +821,10 @@ struct ProjectShape {
     connection: Option<ConnectionShape>,
 }
 
-/// `comline@2`'s parameters. A struct, not a map, so it crosses into JS as a
+/// `comline.handshake@2`'s parameters. A struct, not a map, so it crosses into JS as a
 /// plain object.
 #[derive(Serialize)]
-struct Comline2ParamsShape {
+struct Handshake2ParamsShape {
     scope: String,
     newer_consumer: String,
     same_version_differs: String,
@@ -829,14 +834,14 @@ struct Comline2ParamsShape {
 /// The package's connection: what every protocol on it shares.
 #[derive(Serialize)]
 struct ConnectionShape {
-    /// Canonical: `datagram@3`, `datagram@2`, ...
-    framing: String,
-    /// Canonical: `comline@2`, `comline@1` or `none`.
+    /// Canonical: `comline.call@3`, `comline.call@2`, ...
+    envelope: String,
+    /// Canonical: `comline.handshake@2`, `comline.handshake@1` or `none`.
     handshake: String,
-    /// `comline@2`'s four parameters, each as written or its default.
+    /// `comline.handshake@2`'s four parameters, each as written or its default.
     #[serde(skip_serializing_if = "Option::is_none")]
-    params: Option<Comline2ParamsShape>,
-    /// Under `comline@2`: the `Hello` this package's ends send, hex, as the
+    params: Option<Handshake2ParamsShape>,
+    /// Under `comline.handshake@2`: the `Hello` this package's ends send, hex, as the
     /// generators embed it. Built from the facts of a first version, so its
     /// numbers and lines are provisional, as a first build's are.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -861,12 +866,12 @@ struct SchemaShape {
 #[derive(Serialize)]
 struct ProtocolShape {
     name: String,
-    /// `"datagram"` | `"datagram@2"` | `"datagram@3"` | `"jsonrpc"` — from the
-    /// protocol's `@framing`, else the package's (core's default,
-    /// `datagram@3`).
-    framing: String,
+    /// `"comline.call@1"` | `"comline.call@2"` | `"comline.call@3"` | `"jsonrpc@1"` —
+    /// from the protocol's `@envelope`, else the package's (core's default,
+    /// `comline.call@3`).
+    envelope: String,
     /// The number its frames carry on the package connection: its wire
-    /// number from the facts under a framing that calls by number, else its
+    /// number from the facts under an envelope that calls by number, else its
     /// position in the package.
     #[serde(skip_serializing_if = "Option::is_none")]
     number: Option<u16>,
@@ -878,8 +883,8 @@ struct FnShape {
     name: String,
     /// 0-based position in the protocol — the `Call` id `resolveKind` matches.
     index: u32,
-    /// What its call carries on the wire: its wire number under a framing
-    /// that calls by number (`datagram@3`), else its position.
+    /// What its call carries on the wire: its wire number under an envelope
+    /// that calls by number (`comline.call@3`), else its position.
     #[serde(skip_serializing_if = "Option::is_none")]
     call: Option<u16>,
     /// No `_return` at all — a fire-and-forget `notify`, not `Some(Unit)`.
@@ -986,9 +991,9 @@ pub fn describe_project(files: JsValue) -> JsValue {
         .iter()
         .flat_map(|(_, units)| units.iter())
         .filter_map(|u| match u {
-            FrozenUnit::Struct { name, .. }
-            | FrozenUnit::Enum { name, .. }
-            | FrozenUnit::TypeAlias { name, .. } => Some(name.as_str()),
+            FrozenUnit::Struct(unit_items::Struct { name, .. })
+            | FrozenUnit::Enum(unit_items::Enum { name, .. })
+            | FrozenUnit::TypeAlias(unit_items::TypeAlias { name, .. }) => Some(name.as_str()),
             _ => None,
         })
         .collect();
@@ -1018,19 +1023,17 @@ fn describe_connection(
     for (ns_path, units) in &req.schemas {
         let namespace = ns_path.replace('/', "::");
         for unit in units {
-            let FrozenUnit::Protocol {
+            let FrozenUnit::Protocol(unit_items::Protocol {
                 name,
                 parameters,
                 functions,
                 ..
-            } = unit
+            }) = unit
             else {
                 continue;
             };
             let Ok(addressing) = facts::addressing(
-                req.facts.as_ref(),
-                &req.schemas,
-                &req.encodings,
+                req,
                 ns_path,
                 name,
                 parameters,
@@ -1054,22 +1057,22 @@ fn describe_connection(
     }
 
     let connection = connections::package_connection(&req.schemas).ok()??;
-    let comline2 = connection.handshake == "comline@2";
-    let params = comline2.then(|| {
-        let p = facts::Comline2Params::of(&connection.handshake_value);
-        Comline2ParamsShape {
+    let handshake2 = connection.handshake == "comline.handshake@2";
+    let params = handshake2.then(|| {
+        let p = facts::Handshake2Params::of(&connection.handshake_value);
+        Handshake2ParamsShape {
             scope: p.scope,
             newer_consumer: p.newer_consumer,
             same_version_differs: p.same_version_differs,
             exchange: p.exchange,
         }
     });
-    let hello = comline2
+    let hello = handshake2
         .then(|| facts::hello(req, &connection).ok())
         .flatten()
         .map(|(bytes, _)| bytes.iter().map(|b| format!("{b:02x}")).collect());
     Some(ConnectionShape {
-        framing: connection.framing,
+        envelope: connection.envelope,
         handshake: connection.handshake,
         params,
         hello,
@@ -1080,13 +1083,13 @@ fn describe_schema(ns_path: &str, units: &[FrozenUnit], known: &HashSet<&str>) -
     let errors: Vec<ErrorShape> = units
         .iter()
         .filter_map(|u| match u {
-            FrozenUnit::Error {
+            FrozenUnit::Error(unit_items::Error {
                 ordinal,
                 name,
                 message,
                 fields,
                 ..
-            } => Some(ErrorShape {
+            }) => Some(ErrorShape {
                 ordinal: *ordinal,
                 name: name.clone(),
                 message: message.clone(),
@@ -1102,18 +1105,18 @@ fn describe_schema(ns_path: &str, units: &[FrozenUnit], known: &HashSet<&str>) -
     let types = units
         .iter()
         .filter_map(|u| match u {
-            FrozenUnit::Struct { name, fields, .. } => Some(TypeDef::Struct {
+            FrozenUnit::Struct(unit_items::Struct { name, fields, .. }) => Some(TypeDef::Struct {
                 name: name.clone(),
                 fields: fields
                     .iter()
                     .filter_map(|f| field_shape(f, known))
                     .collect(),
             }),
-            FrozenUnit::Enum { name, variants, .. } => Some(TypeDef::Enum {
+            FrozenUnit::Enum(unit_items::Enum { name, variants, .. }) => Some(TypeDef::Enum {
                 name: name.clone(),
                 variants: variants.iter().filter_map(enum_variant_name).collect(),
             }),
-            FrozenUnit::TypeAlias { name, target, .. } => Some(TypeDef::Alias {
+            FrozenUnit::TypeAlias(unit_items::TypeAlias { name, target, .. }) => Some(TypeDef::Alias {
                 name: name.clone(),
                 of: type_ref(target, known),
             }),
@@ -1124,14 +1127,14 @@ fn describe_schema(ns_path: &str, units: &[FrozenUnit], known: &HashSet<&str>) -
     let protocols = units
         .iter()
         .filter_map(|u| match u {
-            FrozenUnit::Protocol {
+            FrozenUnit::Protocol(unit_items::Protocol {
                 name,
                 parameters,
                 functions,
                 ..
-            } => Some(ProtocolShape {
+            }) => Some(ProtocolShape {
                 name: name.clone(),
-                framing: framing_of(parameters),
+                envelope: envelope_of(parameters),
                 number: None,
                 functions: functions
                     .iter()
@@ -1152,31 +1155,30 @@ fn describe_schema(ns_path: &str, units: &[FrozenUnit], known: &HashSet<&str>) -
     }
 }
 
-/// The framing a protocol is generated with, by name.
+/// The envelope a protocol is generated with, by name.
 ///
 /// The accepted spellings come from core rather than a copy kept here.
-/// This copy had drifted: it was missing `json-rpc` and
-/// `comline.datagram`, so a protocol both real generators emit as
-/// JSON-RPC was rendered as datagram in the playground - the one place a
-/// reader would compare them side by side.
+/// A copy had drifted: it was missing `json-rpc`, so a protocol both real
+/// generators emit as JSON-RPC was rendered as comline.call in the
+/// playground - the one place a reader would compare them side by side.
 ///
-/// Read through core's `FramingValue`, so `"jsonrpc"` and
-/// `{ name = "jsonrpc", ... }` are the same framing here as everywhere.
+/// Read through core's `EnvelopeValue`, so `"jsonrpc@1"` and
+/// `{ name = "jsonrpc@1", ... }` are the same envelope here as everywhere.
 ///
-/// The package's framing, or core's default (`datagram@3`), is frozen into
-/// every protocol that names none ([`interpret_project`]); an absent one is
-/// what it has always meant, `datagram@2` (`IMPLICIT_FRAMING`).
-fn framing_of(params: &[FrozenUnit]) -> String {
-    FramingValue::of_protocol(params)
-        .map_or(IMPLICIT_FRAMING, |f| f.name)
+/// The package's envelope, or core's default (`comline.call@3`), is frozen
+/// into every protocol that names none ([`interpret_project`]); an absent
+/// one is what it has always meant, `comline.call@2` (`IMPLICIT_ENVELOPE`).
+fn envelope_of(params: &[FrozenUnit]) -> String {
+    EnvelopeValue::of_protocol(params)
+        .map_or(IMPLICIT_ENVELOPE, |f| f.name)
         .to_string()
 }
 
 fn field_shape(u: &FrozenUnit, known: &HashSet<&str>) -> Option<FieldShape> {
     match u {
-        FrozenUnit::Field {
+        FrozenUnit::Field(unit_items::Field {
             name, ty, optional, ..
-        } => Some(FieldShape {
+        }) => Some(FieldShape {
             name: name.clone(),
             ty: type_ref(ty, known),
             optional: *optional,
@@ -1199,13 +1201,13 @@ fn fn_shape(
     known: &HashSet<&str>,
 ) -> Option<FnShape> {
     match u {
-        FrozenUnit::Function {
+        FrozenUnit::Function(unit_items::Function {
             name,
             arguments,
             _return,
             throws,
             ..
-        } => Some(FnShape {
+        }) => Some(FnShape {
             name: name.clone(),
             index,
             call: None,
@@ -1402,6 +1404,7 @@ mod tests {
                     forward_compatible: true,
                 },
                 support: vec![],
+                docs: Default::default(),
             })
             .collect();
         protocol::encode(&Response::Describe(Description {
@@ -1527,39 +1530,36 @@ mod tests {
     }
     use comline_core::schema::ir::frozen::unit::ConfigValue;
 
-    fn framing_param(written: &str) -> Vec<FrozenUnit> {
+    fn envelope_param(written: &str) -> Vec<FrozenUnit> {
         vec![FrozenUnit::Property {
-            name: "framing".to_string(),
+            name: "envelope".to_string(),
             value: ConfigValue::Str(written.to_string()),
         }]
     }
 
     #[test]
-    fn every_framing_spelling_core_accepts_resolves_here_too() {
-        // The bug this replaced: `json-rpc` and `comline.datagram` were
-        // missing from the local table, so a protocol the real generators
-        // emit as JSON-RPC rendered as datagram in the playground - the
-        // one place the two are compared side by side.
-        for spelling in ["jsonrpc", "json-rpc", "jsonrpc-2.0"] {
+    fn every_envelope_spelling_core_accepts_resolves_here_too() {
+        // The bug this replaced: `json-rpc` was missing from the local
+        // table, so a protocol the real generators emit as JSON-RPC
+        // rendered as comline.call in the playground - the one place the
+        // two are compared side by side.
+        for spelling in ["jsonrpc@1", "jsonrpc", "json-rpc", "jsonrpc-2.0"] {
             assert_eq!(
-                framing_of(&framing_param(spelling)),
-                "jsonrpc",
+                envelope_of(&envelope_param(spelling)),
+                "jsonrpc@1",
                 "{spelling}"
             );
         }
-        for spelling in ["datagram", "comline.datagram"] {
-            assert_eq!(
-                framing_of(&framing_param(spelling)),
-                "datagram",
-                "{spelling}"
-            );
-        }
+        assert_eq!(
+            envelope_of(&envelope_param("comline.call@1")),
+            "comline.call@1"
+        );
     }
 
     #[test]
-    fn a_framing_dictionary_names_its_framing() {
+    fn an_envelope_dictionary_names_its_envelope() {
         let dict = vec![FrozenUnit::Property {
-            name: "framing".to_string(),
+            name: "envelope".to_string(),
             value: ConfigValue::Dict(vec![
                 ("name".to_string(), ConfigValue::Str("json-rpc".to_string())),
                 (
@@ -1568,7 +1568,7 @@ mod tests {
                 ),
             ]),
         }];
-        assert_eq!(framing_of(&dict), "jsonrpc");
+        assert_eq!(envelope_of(&dict), "jsonrpc@1");
     }
 
     #[test]
@@ -1582,9 +1582,9 @@ mod tests {
             .iter()
             .flat_map(|(_, units)| units.iter())
             .filter_map(|u| match u {
-                FrozenUnit::Struct { name, .. }
-                | FrozenUnit::Enum { name, .. }
-                | FrozenUnit::TypeAlias { name, .. } => Some(name.as_str()),
+                FrozenUnit::Struct(unit_items::Struct { name, .. })
+                | FrozenUnit::Enum(unit_items::Enum { name, .. })
+                | FrozenUnit::TypeAlias(unit_items::TypeAlias { name, .. }) => Some(name.as_str()),
                 _ => None,
             })
             .collect();
@@ -1611,9 +1611,12 @@ mod tests {
     }
 
     #[test]
-    fn no_framing_reads_as_the_implicit_datagram2() {
-        assert_eq!(framing_of(&[]), "datagram@2");
-        assert_eq!(framing_of(&framing_param("datagram@2")), "datagram@2");
+    fn no_envelope_reads_as_the_implicit_call2() {
+        assert_eq!(envelope_of(&[]), "comline.call@2");
+        assert_eq!(
+            envelope_of(&envelope_param("comline.call@2")),
+            "comline.call@2"
+        );
     }
 
     fn chat() -> Vec<FileInput> {
@@ -1626,7 +1629,7 @@ mod tests {
     }
 
     #[test]
-    fn a_package_taking_the_defaults_runs_datagram3_and_comline2() {
+    fn a_package_taking_the_defaults_runs_call3_and_handshake2() {
         let interpreted = interpret_project(&chat());
         assert!(
             interpreted.report.files[0].ok,
@@ -1635,14 +1638,14 @@ mod tests {
         );
         let (_, units) = &interpreted.schemas[0];
         for unit in units {
-            if let FrozenUnit::Protocol {
+            if let FrozenUnit::Protocol(unit_items::Protocol {
                 name, parameters, ..
-            } = unit
+            }) = unit
             {
-                assert_eq!(framing_of(parameters), "datagram@3", "{name}");
+                assert_eq!(envelope_of(parameters), "comline.call@3", "{name}");
                 assert_eq!(
                     comline_codegen::connections::handshake_name(parameters),
-                    "comline@2",
+                    "comline.handshake@2",
                     "{name}"
                 );
             }
@@ -1688,7 +1691,7 @@ mod tests {
     fn a_package_off_the_defaults_needs_no_facts() {
         let files = vec![FileInput {
             path: "rpc.ids".to_string(),
-            source: "@framing = \"jsonrpc\"\nprotocol Rpc {\n    function ping();\n}\n".to_string(),
+            source: "@envelope = \"jsonrpc@1\"\nprotocol Rpc {\n    function ping();\n}\n".to_string(),
         }];
         let req = request_for(&files, "rust", "code").unwrap();
         assert!(req.facts.is_none());
@@ -1696,7 +1699,7 @@ mod tests {
     }
 
     #[test]
-    fn the_description_carries_wire_numbers_and_the_comline2_hello() {
+    fn the_description_carries_wire_numbers_and_the_handshake2_hello() {
         let req = request_for(&chat(), "rust", "code").unwrap();
         let frozen = interpret_project(&chat()).schemas;
         let known = HashSet::new();
@@ -1706,11 +1709,11 @@ mod tests {
             .collect();
         let connection = describe_connection(&req, &mut schemas).expect("a package connection");
         assert_eq!(
-            (connection.framing.as_str(), connection.handshake.as_str()),
-            ("datagram@3", "comline@2")
+            (connection.envelope.as_str(), connection.handshake.as_str()),
+            ("comline.call@3", "comline.handshake@2")
         );
         assert_eq!(connection.params.as_ref().unwrap().exchange, "offer");
-        let hello = connection.hello.expect("a comline@2 hello");
+        let hello = connection.hello.expect("a comline.handshake@2 hello");
         assert!(
             hello.starts_with("434f0201"),
             "the Hello message's magic, version and type: {hello}"
@@ -1718,7 +1721,7 @@ mod tests {
         assert!(hello.contains(PACKAGE_ID), "{hello}");
 
         let shape = serde_json::to_value(&schemas[0]).unwrap();
-        assert_eq!(shape["protocols"][0]["framing"], "datagram@3");
+        assert_eq!(shape["protocols"][0]["envelope"], "comline.call@3");
         assert_eq!(shape["protocols"][0]["number"], 0);
         assert_eq!(shape["protocols"][1]["number"], 1);
         let calls: Vec<_> = shape["protocols"][0]["functions"]
