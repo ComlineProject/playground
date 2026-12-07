@@ -801,10 +801,10 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"comline-simulator@git+https://github.com/ComlineProject/simulator.git#564851a8fa00709cd94db8ce8ab1c4325a691fc4":
+"comline-simulator@git+https://github.com/ComlineProject/simulator.git#3c2f46d58388ec2e47bb62dd00044e2bdc30b9b5":
   version: 0.0.0
-  resolution: "comline-simulator@https://github.com/ComlineProject/simulator.git#commit=564851a8fa00709cd94db8ce8ab1c4325a691fc4"
-  checksum: 10c0/1fe55d8965ac0390ea18b5734e8ccc62e9d474caad40529305a40a90d247b4da93ac99fe124b93aa46fe214f53755260ac2070c80da839a8aaa4c64a9206a8b2
+  resolution: "comline-simulator@https://github.com/ComlineProject/simulator.git#commit=3c2f46d58388ec2e47bb62dd00044e2bdc30b9b5"
+  checksum: 10c0/99fa428f9c64571a518b47750633eb1890ca2a6a3df7bd3ddea5caace05f7629a3b4edd0e1450b41530e1dea7397909231c9c90535d312fce25125697febb7f3
   languageName: node
   linkType: hard
 
@@ -820,7 +820,7 @@ __metadata:
     "@codemirror/view": "npm:^6.34.0"
     "@lezer/highlight": "npm:^1.2.3"
     "@types/node": "npm:^20.19.43"
-    comline-simulator: "git+https://github.com/ComlineProject/simulator.git#564851a8fa00709cd94db8ce8ab1c4325a691fc4"
+    comline-simulator: "git+https://github.com/ComlineProject/simulator.git#3c2f46d58388ec2e47bb62dd00044e2bdc30b9b5"
     linkedom: "npm:^0.18.13"
     tsx: "npm:^4.23.13"
     typescript: "npm:^5.6.0"

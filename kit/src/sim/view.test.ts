@@ -122,8 +122,8 @@ test("1d — place, connect, call, and see the reply and frames", async () => {
   (reqRow as HTMLDetailsElement).open = true;
   fire(reqRow, "toggle");
   assert.match(reqRow.querySelector(".frame-body")!.textContent!, /"text": "hello"/);
-  // Core's default framing, addressing the call by its wire number.
-  assert.match(reqRow.querySelector(".frame-body")!.textContent!, /datagram@3/);
+  // Core's default envelope, addressing the call by its wire number.
+  assert.match(reqRow.querySelector(".frame-body")!.textContent!, /comline\.call@3/);
 
   sim.destroy();
 });
@@ -480,7 +480,7 @@ test("polish — the frame log is a real <table> whose rows expand in place", as
   fire(summary, "click");
   assert.ok(!detail.hidden, "clicking the summary row expands the detail");
   assert.equal(summary.getAttribute("aria-expanded"), "true");
-  assert.match(detail.querySelector(".frame-body")!.textContent!, /framing/);
+  assert.match(detail.querySelector(".frame-body")!.textContent!, /envelope/);
   fire(summary, "click");
   assert.ok(detail.hidden, "clicking again collapses it");
   sim.destroy();
@@ -816,7 +816,7 @@ test("2b — CALL lists every function as its own block; BEHAVIOURS + CALL are r
   sim.destroy();
 });
 
-test("2g — `compare` runs the call over every framing/codec combo", async () => {
+test("2g — `compare` runs the call over every envelope/codec combo", async () => {
   const sim = createSim();
   document.body.append(sim.el);
   sim.setShape(shape());
@@ -839,29 +839,29 @@ test("2g — `compare` runs the call over every framing/codec combo", async () =
   assert.deepEqual(
     combos.sort(),
     [
-      "datagram/json",
-      "datagram/msgpack",
-      "datagram/packed",
-      "datagram@2/json",
-      "datagram@2/msgpack",
-      "datagram@2/packed",
-      "datagram@3/json",
-      "datagram@3/msgpack",
-      "datagram@3/packed",
-      "jsonrpc/json",
+      "comline.call@1/json",
+      "comline.call@1/msgpack",
+      "comline.call@1/packed",
+      "comline.call@2/json",
+      "comline.call@2/msgpack",
+      "comline.call@2/packed",
+      "comline.call@3/json",
+      "comline.call@3/msgpack",
+      "comline.call@3/packed",
+      "jsonrpc@1/json",
     ],
-    "every combo Chat's framing supports",
+    "every combo Chat's envelope supports",
   );
   assert.match(
     blk.querySelector(".compare-note")!.textContent!,
-    /same reply on all 10 framing\/codec combinations/,
-    "the decoded reply is identical across encodings",
+    /same reply on all 10 envelope\/codec combinations/,
+    "the decoded reply is identical across envelopes and codecs",
   );
   assert.equal(blk.querySelectorAll(".compare-table tr.mismatch").length, 0);
   sim.destroy();
 });
 
-test("2g — the connection inspector edits framing / wire format", async () => {
+test("2g — the connection inspector edits envelope / wire format", async () => {
   const sim = createSim();
   document.body.append(sim.el);
   sim.setShape(shape());
@@ -872,16 +872,16 @@ test("2g — the connection inspector edits framing / wire format", async () => 
   fire(sim.el.querySelector(".sim-wire line")!, "click");
 
   const selects = () => [...sim.el.querySelectorAll(".sim-inspector select")] as HTMLSelectElement[];
-  const framingSel = () => selects().find((s) => [...s.options].some((o) => o.value === "jsonrpc"))!;
+  const envelopeSel = () => selects().find((s) => [...s.options].some((o) => o.value === "jsonrpc@1"))!;
   const wireSel = () => selects().find((s) => [...s.options].some((o) => o.value === "msgpack"))!;
 
-  assert.equal(framingSel().value, "auto", "starts on auto");
-  assert.match(sim.el.querySelector(".sim-inspector")!.textContent!, /auto → datagram@3/);
+  assert.equal(envelopeSel().value, "auto", "starts on auto");
+  assert.match(sim.el.querySelector(".sim-inspector")!.textContent!, /auto → comline\.call@3/);
   // Core's default handshake, with its parameters, and the numbers labelled
   // provisional: a playground package has no history.
   assert.match(
     sim.el.querySelector(".sim-inspector")!.textContent!,
-    /comline@2 \(scope = protocol, newer_consumer = degrade, same_version_differs = refuse, exchange = offer\)/,
+    /comline\.handshake@2 \(scope = protocol, newer_consumer = degrade, same_version_differs = refuse, exchange = offer\)/,
   );
   assert.match(sim.el.querySelector(".sim-inspector")!.textContent!, /provisional/);
   assert.deepEqual(
@@ -895,9 +895,9 @@ test("2g — the connection inspector edits framing / wire format", async () => 
   await tick();
   assert.equal(wireSel().value, "msgpack", "the change stuck after the re-render");
 
-  pick(framingSel(), "jsonrpc");
+  pick(envelopeSel(), "jsonrpc@1");
   await tick();
-  assert.equal(wireSel().disabled, true, "jsonrpc framing locks the wire format to json");
+  assert.equal(wireSel().disabled, true, "the jsonrpc@1 envelope locks the wire format to json");
   assert.equal(wireSel().value, "json");
   sim.destroy();
 });
@@ -943,7 +943,7 @@ test("2g — a session link with no wireFormat opens as JSON", async () => {
   const payload = build.serialize();
   build.destroy();
 
-  // a link made before packed@1: the same session without the connection's wireFormat
+  // a link made before comline.packed@1: the same session without the connection's wireFormat
   const b64 = (s: string) => s.replace(/-/g, "+").replace(/_/g, "/");
   const env = JSON.parse(Buffer.from(b64(payload), "base64").toString());
   assert.equal(env.session.connections[0].wireFormat, "packed", "a new link records packed");

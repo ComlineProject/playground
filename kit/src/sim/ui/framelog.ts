@@ -3,7 +3,7 @@
 /// frame: connection (when there is more than one), direction, kind, function,
 /// round-trip time (on the reply, from its own request by id), byte length. Each
 /// frame is its own `<tbody>`: a summary row that expands (click / Enter) to a
-/// detail row with the decoded envelope, the framing name, and the raw bytes as
+/// detail row with the decoded outcome, the envelope name, and the raw bytes as
 /// hex or text. A gap in *virtual* time over `IDLE_MS` inserts an `idle`
 /// separator row. Every row kind and every connection is filterable from the
 /// header. A refused connection gets its own row. The pane's height is
@@ -30,7 +30,7 @@ export interface Frame {
 /** `Sim.describe_frame` output. */
 export interface FrameDetail {
   kind: "handshake" | "request" | "response" | "unknown";
-  framing: string;
+  envelope: string;
   fn?: string;
   requestId?: string;
   params?: unknown;
@@ -40,9 +40,9 @@ export interface FrameDetail {
   fault?: boolean;
   /** Why it faulted, when the simulator knows. */
   note?: string;
-  handshake?: { irHash: string; wireFormat: string; framing: string; caps: number };
-  /** A `comline@2` message, as the runtime decodes it. */
-  comline2?: { type: "hello" | "answer" | "verdict"; message: unknown };
+  handshake?: { irHash: string; wireFormat: string; envelope: string; caps: number };
+  /** A `comline.handshake@2` message, as the runtime decodes it. */
+  handshake2?: { type: "hello" | "answer" | "verdict"; message: unknown };
 }
 
 export interface LogSource {
@@ -261,7 +261,7 @@ export function frameLog(opts: FrameLogOpts = {}): FrameLog {
   }
 
   function addRow(connId: string, f: Frame) {
-    const detail = api.detail(connId, f.seq) ?? { kind: f.kind, framing: "?" };
+    const detail = api.detail(connId, f.seq) ?? { kind: f.kind, envelope: "?" };
 
     if (lastAt !== null && f.at - lastAt > IDLE_MS) {
       const sep = document.createElement("tbody");
@@ -340,15 +340,15 @@ export function frameLog(opts: FrameLogOpts = {}): FrameLog {
 
     const body = document.createElement("div");
     body.className = "frame-body mono";
-    body.append(kv("framing", detail.framing));
+    body.append(kv("envelope", detail.envelope));
     if (detail.handshake) {
       body.append(
         kv("ir_hash", detail.handshake.irHash),
         kv("wire_format", detail.handshake.wireFormat),
-        kv("framing_name", detail.handshake.framing),
+        kv("envelope_name", detail.handshake.envelope),
       );
     }
-    if (detail.comline2) body.append(json(`comline@2 ${detail.comline2.type}`, detail.comline2.message));
+    if (detail.handshake2) body.append(json(`comline.handshake@2 ${detail.handshake2.type}`, detail.handshake2.message));
     if (detail.requestId !== undefined) body.append(kv("request_id", detail.requestId));
     if ("params" in detail) body.append(json("params", detail.params));
     if ("ok" in detail) body.append(json("ok", detail.ok));

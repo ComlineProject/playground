@@ -37,7 +37,7 @@
     "@codemirror/state": "^6.4.0",
     "@codemirror/view": "^6.34.0",
     "@lezer/highlight": "^1.2.3",
-    "comline-simulator": "git+https://github.com/ComlineProject/simulator.git#564851a8fa00709cd94db8ce8ab1c4325a691fc4"
+    "comline-simulator": "git+https://github.com/ComlineProject/simulator.git#3c2f46d58388ec2e47bb62dd00044e2bdc30b9b5"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
