@@ -762,10 +762,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"comline-examples@git+https://github.com/ComlineProject/examples.git#f63894988ea2cc5db98ff97cc0fbdfceb5af6bb7":
+"comline-examples@git+https://github.com/ComlineProject/examples.git#546e71f43397960735de8511efdb9da94bcfc791":
   version: 0.0.0
-  resolution: "comline-examples@https://github.com/ComlineProject/examples.git#commit=f63894988ea2cc5db98ff97cc0fbdfceb5af6bb7"
-  checksum: 10c0/8659fdb337f52f30bf55f4c0eb185b0937e6ea819a078ba6c07ba3bc3e00b89f8349e337e596e8d8b9410041fd538e0523bc0d7e8487e8cabb1b010e2ac02f0e
+  resolution: "comline-examples@https://github.com/ComlineProject/examples.git#commit=546e71f43397960735de8511efdb9da94bcfc791"
+  checksum: 10c0/4a27800a0783788466914403dcaccecd07e523c2250a1dee5cc2f0ffbc13a918cfaa36a1a6fc5038edad83be9f6577ff680018a9ec631c6016b05ca07e2ce66a
   languageName: node
   linkType: hard
 
@@ -792,7 +792,7 @@ __metadata:
     "@codemirror/view": "npm:^6.34.0"
     "@lezer/highlight": "npm:^1.2.3"
     "@types/node": "npm:^20.19.43"
-    comline-examples: "git+https://github.com/ComlineProject/examples.git#f63894988ea2cc5db98ff97cc0fbdfceb5af6bb7"
+    comline-examples: "git+https://github.com/ComlineProject/examples.git#546e71f43397960735de8511efdb9da94bcfc791"
     comline-web-kit: "workspace:*"
     linkedom: "npm:^0.18.13"
     tsx: "npm:^4.23.13"
@@ -801,10 +801,10 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"comline-simulator@git+https://github.com/ComlineProject/simulator.git#564851a8fa00709cd94db8ce8ab1c4325a691fc4":
+"comline-simulator@git+https://github.com/ComlineProject/simulator.git#77c33a995c7f0fee41aba9c5427049c0630ca3a2":
   version: 0.0.0
-  resolution: "comline-simulator@https://github.com/ComlineProject/simulator.git#commit=564851a8fa00709cd94db8ce8ab1c4325a691fc4"
-  checksum: 10c0/1fe55d8965ac0390ea18b5734e8ccc62e9d474caad40529305a40a90d247b4da93ac99fe124b93aa46fe214f53755260ac2070c80da839a8aaa4c64a9206a8b2
+  resolution: "comline-simulator@https://github.com/ComlineProject/simulator.git#commit=77c33a995c7f0fee41aba9c5427049c0630ca3a2"
+  checksum: 10c0/1bca4d6957c68e71e152e7a5932e503dc42bedc2f264a5475201a7d0536e6fa3a345f04d4b57e78593f87865996ce7d0c257c27b182624aadeb46ec3729c84c0
   languageName: node
   linkType: hard
 
@@ -820,7 +820,7 @@ __metadata:
     "@codemirror/view": "npm:^6.34.0"
     "@lezer/highlight": "npm:^1.2.3"
     "@types/node": "npm:^20.19.43"
-    comline-simulator: "git+https://github.com/ComlineProject/simulator.git#564851a8fa00709cd94db8ce8ab1c4325a691fc4"
+    comline-simulator: "git+https://github.com/ComlineProject/simulator.git#77c33a995c7f0fee41aba9c5427049c0630ca3a2"
     linkedom: "npm:^0.18.13"
     tsx: "npm:^4.23.13"
     typescript: "npm:^5.6.0"

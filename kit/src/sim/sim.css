@@ -526,7 +526,7 @@
   gap: 0.4rem;
   margin-top: 0.3rem;
 }
-/* 2g — the compare-across-framings result: a verdict line + a small table */
+/* 2g — the compare-across-envelopes result: a verdict line + a small table */
 .cl-sim .compare-out:empty {
   display: none;
 }

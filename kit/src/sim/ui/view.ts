@@ -4,7 +4,7 @@
 /// left-edge grip resizes it — follows the canvas selection: a box (its name,
 /// instances, add / remove), an instance (tabs: Instance facts · Connections ·
 /// Behaviours for a server · Call for a connected client), or a connection
-/// (framing, faults). Click a box's header to select the box, a chip to select
+/// (envelope, faults). Click a box's header to select the box, a chip to select
 /// the instance.
 ///
 /// The engine is `comline-simulator` (Rust → WASM) now. This module holds a
@@ -59,7 +59,7 @@ interface ModelConn {
   clientId: string;
   serverId: string;
   faults: Faults;
-  framing: "auto" | "datagram" | "datagram@2" | "datagram@3" | "jsonrpc";
+  envelope: "auto" | "comline.call@1" | "comline.call@2" | "comline.call@3" | "jsonrpc@1";
   wireFormat: "packed" | "json" | "msgpack";
 }
 interface Model {
@@ -80,7 +80,7 @@ interface CallOutcome {
   body?: unknown;
   message?: string;
 }
-/** One `Sim.compare()` entry — the frames a framing/codec combo produced, and
+/** One `Sim.compare()` entry — the frames an envelope/codec combo produced, and
  *  the decoded outcome. */
 interface CompareEntry {
   frames: Frame[];
@@ -902,7 +902,7 @@ export function createSim(opts: SimOpts = {}): SimView {
         ["name", sel.name],
         ["protocol", sel.protocol],
         ["role", sel.role],
-        ["framing", found.protocol.framing],
+        ["envelope", found.protocol.envelope],
         ...(shape?.connection ? [["handshake", handshakeLabel(shape.connection)] as [string, string]] : []),
       ]),
     );
@@ -1135,10 +1135,10 @@ export function createSim(opts: SimOpts = {}): SimView {
     const server = inst(conn.serverId);
     const err = sim.connection_error(conn.id);
     const dead = sim.connection_dead(conn.id);
-    const resolvedFraming =
-      conn.framing === "auto"
-        ? (findProtocol(shape!, server?.schemaNs ?? "", server?.protocol ?? "")?.protocol.framing ?? "?")
-        : conn.framing;
+    const resolvedEnvelope =
+      conn.envelope === "auto"
+        ? (findProtocol(shape!, server?.schemaNs ?? "", server?.protocol ?? "")?.protocol.envelope ?? "?")
+        : conn.envelope;
     const status = document.createElement("span");
     const dot = document.createElement("span");
     dot.className = `conn-dot ${err || dead ? "err" : "ok"}`;
@@ -1163,19 +1163,19 @@ export function createSim(opts: SimOpts = {}): SimView {
       );
     }
 
-    // ── transport (2g) ── framing / wire format; `compare` on the CALL tab
+    // ── transport (2g) ── envelope / wire format; `compare` on the CALL tab
     // runs the same call over every combo these two produce.
     inspectorEl.append(section("transport"));
-    const framingSel = document.createElement("select");
-    framingSel.title = "auto follows the protocol's declared framing";
-    for (const v of ["auto", "datagram@3", "datagram@2", "datagram", "jsonrpc"] as const) {
-      framingSel.append(opt(v, v, v === conn.framing));
+    const envelopeSel = document.createElement("select");
+    envelopeSel.title = "auto follows the protocol's declared envelope";
+    for (const v of ["auto", "comline.call@3", "comline.call@2", "comline.call@1", "jsonrpc@1"] as const) {
+      envelopeSel.append(opt(v, v, v === conn.envelope));
     }
     const wireSel = document.createElement("select");
-    wireSel.title = "jsonrpc framing is JSON-only; packed is the default";
+    wireSel.title = "the jsonrpc@1 envelope is JSON-only; packed is the default";
     for (const v of ["packed", "json", "msgpack"] as const) wireSel.append(opt(v, v, v === conn.wireFormat));
     const syncWireFormat = () => {
-      wireSel.disabled = selValue(framingSel) === "jsonrpc";
+      wireSel.disabled = selValue(envelopeSel) === "jsonrpc@1";
       if (wireSel.disabled) {
         // clear every option first, then select exactly one — some DOM
         // implementations mis-track the selection if true/false interleave
@@ -1187,14 +1187,14 @@ export function createSim(opts: SimOpts = {}): SimView {
     syncWireFormat();
     const pushTransport = () => {
       syncWireFormat();
-      sim!.set_transport(conn.id, selValue(framingSel), selValue(wireSel));
+      sim!.set_transport(conn.id, selValue(envelopeSel), selValue(wireSel));
       redraw();
     };
-    framingSel.addEventListener("change", pushTransport);
+    envelopeSel.addEventListener("change", pushTransport);
     wireSel.addEventListener("change", pushTransport);
-    inspectorEl.append(row("framing", framingSel), row("wire format", wireSel));
-    if (conn.framing === "auto") {
-      inspectorEl.append(muted(`auto → ${resolvedFraming} for this protocol`));
+    inspectorEl.append(row("envelope", envelopeSel), row("wire format", wireSel));
+    if (conn.envelope === "auto") {
+      inspectorEl.append(muted(`auto → ${resolvedEnvelope} for this protocol`));
     }
     const handshake = shape?.connection;
     if (handshake) {
@@ -1476,7 +1476,7 @@ export function createSim(opts: SimOpts = {}): SimView {
     const pickConn = () => (connSel ? selValue(connSel) || liveConns[0]?.id : liveConns[0]?.id);
 
     // one self-contained block per function: its args, send + compare buttons,
-    // the reply, and (2g) how it looks over every framing/codec — separated by
+    // the reply, and (2g) how it looks over every envelope/codec — separated by
     // a short centred rule
     const block = (fn: FnShape) => {
       const b = div("call-block");
@@ -1542,9 +1542,9 @@ export function createSim(opts: SimOpts = {}): SimView {
       );
       btns.lastElementChild!.setAttribute(
         "title",
-        "run this call over every framing/codec combo and compare the replies",
+        "run this call over every envelope/codec combo and compare the replies",
       );
-      // comparing framings and codecs is a sandbox tool, not a lesson's
+      // comparing envelopes and codecs is a sandbox tool, not a lesson's
       if (lesson) btns.lastElementChild!.remove();
       b.append(btns, out, compareOut);
       return b;
@@ -1701,18 +1701,18 @@ function button(text: string, variant: string, onClick: () => void): HTMLButtonE
   return b;
 }
 /** 2g — `Sim.compare()` sends this exact call again over a throwaway
- *  connection for every `framing × wire-codec` combination the protocol
- *  supports (e.g. `datagram/json`, `jsonrpc/json`) and reports each one's
- *  decoded reply. They're expected to always agree — the encoding shouldn't
+ *  connection for every `envelope × wire-codec` combination the protocol
+ *  supports (e.g. `comline.call@3/json`, `jsonrpc@1/json`) and reports each
+ *  one's decoded reply. They're expected to always agree — the wire shouldn't
  *  change what the call means — so a mismatch is a bug in one of the
- *  framings or codecs, not a legitimate difference. Renders that verdict as
+ *  envelopes or codecs, not a legitimate difference. Renders that verdict as
  *  one plain-language sentence, then a table of combo → wire bytes → the
  *  decoded reply (or error/timeout) each one produced. */
 function renderCompare(host: HTMLElement, combos: Record<string, CompareEntry>): void {
   host.replaceChildren();
   const entries = Object.entries(combos);
   if (!entries.length) {
-    host.append(muted("no framing/codec combo applies here"));
+    host.append(muted("no envelope/codec combo applies here"));
     return;
   }
   const outcomeText = (r: CallOutcome): string => {
@@ -1730,8 +1730,8 @@ function renderCompare(host: HTMLElement, combos: Record<string, CompareEntry>):
   const note = document.createElement("p");
   note.className = `compare-note ${agree ? "ok" : "err"}`;
   note.textContent = agree
-    ? `✓ same reply on all ${entries.length} framing/codec combinations below`
-    : "⚠ this call decoded a different reply depending on framing/codec — a bug in one of them, below";
+    ? `✓ same reply on all ${entries.length} envelope/codec combinations below`
+    : "⚠ this call decoded a different reply depending on envelope/codec — a bug in one of them, below";
   host.append(note);
 
   const table = document.createElement("table");
@@ -1739,7 +1739,7 @@ function renderCompare(host: HTMLElement, combos: Record<string, CompareEntry>):
   const thead = document.createElement("thead");
   const headRow = document.createElement("tr");
   for (const [label, hint] of [
-    ["framing / codec", "how this run of the call was framed on the wire and how its values were encoded"],
+    ["envelope / codec", "the envelope this run of the call went in on the wire and how its values were encoded"],
     ["wire bytes", "size of the request + response on the wire for this combo (the handshake isn't counted)"],
     ["reply", "the decoded reply this combo produced — or its error / timeout"],
   ] as const) {
@@ -1786,7 +1786,7 @@ function opt(value: string, text: string, selected = false): HTMLOptionElement {
 const PROVISIONAL =
   "wire numbers and lines are a first version's — provisional, as a first build's are until `comline release`";
 
-/** `comline@2 (exchange = offer, ...)`, or the handshake's name alone. */
+/** `comline.handshake@2 (exchange = offer, ...)`, or the handshake's name alone. */
 function handshakeLabel(c: { handshake: string; params?: Record<string, string> }): string {
   const params = Object.entries(c.params ?? {});
   return params.length ? `${c.handshake} (${params.map(([k, v]) => `${k} = ${v}`).join(", ")})` : c.handshake;

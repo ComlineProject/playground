@@ -47,10 +47,10 @@ test("the sim wasm instantiates and round-trips a call", () => {
   assert.equal(result.status, "ok");
   assert.deepEqual(result.value, { body: "", seq: 0 }); // default seeded reply = zero value
 
-  // Core's defaults: `datagram@3` and `comline@2`, whose `offer` exchange is
+  // Core's defaults: `comline.call@3` and `comline.handshake@2`, whose `offer` exchange is
   // three messages (hello, answer, verdict).
   const frames = JSON.parse(sim.frames(conn));
-  assert.equal(frames.length, 5, "three comline@2 handshake frames, then request + response");
+  assert.equal(frames.length, 5, "three comline.handshake@2 handshake frames, then request + response");
   assert.deepEqual(
     frames.slice(0, 3).map((f: { kind: string }) => f.kind),
     ["handshake", "handshake", "handshake"],
@@ -65,7 +65,7 @@ test("a behaviour swap and a shareable link work through the facade", () => {
   const srv = sim.add_instance(spec("server"));
   const cli = sim.add_instance(spec("client"));
   const conn = sim.add_connection(cli, srv);
-  // `echo` replies with the arguments, which aren't a `Message`: packed@1 (the
+  // `echo` replies with the arguments, which aren't a `Message`: comline.packed@1 (the
   // default) would fault the call, so this one speaks the self-describing JSON.
   sim.set_transport(conn, "auto", "json");
 

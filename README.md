@@ -20,8 +20,9 @@ wasm/     comline-playground-wasm — the editor's Rust crate, wasm-bindgen surf
                                     checked as the CLI checks it (protocol,
                                     IR format, language and version)
             describe_project(files)        -> the schema shape the sim runs on,
-                                    with wire numbers and the comline@2 Hello
-          The package takes core's defaults (datagram@3, comline@2) and
+                                    with wire numbers and the comline.handshake@2 Hello
+          The package takes core's defaults (comline.call@3,
+          comline.handshake@2) and
           has the fixed id 706c617967726f756e64000000000000; its facts are
           a first version's (comline_core::compat::facts_of_context), so
           wire numbers and lines are provisional.
@@ -93,7 +94,7 @@ Pages. Enable Pages → "GitHub Actions" in the repo settings once.
 
 The editor: one schema, namespace `main`; `code` and `lib` modes; `rust` and
 `typescript` targets. The simulate view: many instances / connections, fault
-injection, a virtual clock, forwarding gateways, record & replay, the framing /
+injection, a virtual clock, forwarding gateways, record & replay, the envelope /
 codec matrix, and user-scripted behaviours (Rhai). Multi-file packages, config
 (`config.idp` / `comline.toml`) input, and docs embedding are follow-ups — see
 `ComlineProject/docs` → Design → *Playground simulation*.
