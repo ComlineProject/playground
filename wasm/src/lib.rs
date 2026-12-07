@@ -31,6 +31,7 @@ use comline_core::package::config::ir::interpreter::ProjectInterpreter;
 use comline_core::schema::idl::annotations::{EnvelopeValue, DEFAULT_FORMAT, IMPLICIT_ENVELOPE};
 use comline_core::schema::idl::grammar::Declaration;
 use comline_core::schema::ir::compiler::interpreter::incremental::IncrementalInterpreter;
+use comline_core::schema::ir::compiler::import_resolver::ProjectImports;
 use comline_core::schema::ir::context::SchemaContext;
 use comline_core::schema::ir::frozen::schema_ir_hash;
 use comline_core::schema::ir::frozen::types::{PrimitiveType, TypeRef as FrozenType};
@@ -689,10 +690,18 @@ fn interpret_project(files: &[FileInput]) -> Interpreted {
             continue;
         };
 
-        // `validate` reports warnings through its `Ok` arm now - a
+        // Validated as `comline build` validates it: through the schema's
+        // `use`s and the package, which is also what knows the official wire
+        // names. `validate` reports warnings through its `Ok` arm - a
         // deprecation, say. Showing those too matches what `comline build`
         // prints; only the `Err` arm means the schema would fail to build.
-        let (diagnostics, ok) = match validation::validate(&units) {
+        let decls = p.decls.as_deref().unwrap_or(&[]);
+        let imports = ProjectImports {
+            declarations: decls,
+            namespace: &p.segments,
+            project: &context,
+        };
+        let (diagnostics, ok) = match validation::validate_with(&units, &imports) {
             Ok(warnings) => (
                 warnings
                     .into_iter()
