@@ -18,7 +18,7 @@ comline-codegen-rust = { git = "https://github.com/ComlineProject/comline-rust",
 comline-codegen-typescript = { git = "https://github.com/ComlineProject/comline-typescript", rev = "af22b27f75247f3d0125b7183e79610151a17cc8" }
 # The LSP's analysis layer (diagnostics / hover / completion / semantic tokens),
 # without its `tower-lsp` server — builds for wasm32.
-comline-language-server = { git = "https://github.com/ComlineProject/language-server", rev = "c8c374d195e32152f784154d26c528c69abfa877", default-features = false }
+comline-language-server = { git = "https://github.com/ComlineProject/language-server", rev = "1489ffd8c1a95452b8c4e66b200891457f8b7eed", default-features = false }
 lsp-types = "0.94"
 rust-sitter = "0.4.5" # parse-error types
 
