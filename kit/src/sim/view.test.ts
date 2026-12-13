@@ -33,18 +33,18 @@ const { createSim } = await import("./ui/view.ts");
 import type { ProjectShape } from "./shape.ts";
 
 const CHAT = `struct Message {
-    body: string
+    body: char[max 64]
     seq: u64
 }
 
 error Rejected {
     message = "rejected"
-    reason: string
+    reason: char[max 64]
 }
 
 protocol Chat {
-    function send(text: string) -> Message ! Rejected;
-    function note(text: string);
+    function send(text: char[max 64]) -> Message ! Rejected;
+    function note(text: char[max 64]);
 }
 `;
 const shape = () => describe_project([{ path: "chat.ids", source: CHAT }]) as ProjectShape;
@@ -130,7 +130,7 @@ test("1d — place, connect, call, and see the reply and frames", async () => {
 
 test("1e — resyncing only the server after a schema edit refuses the handshake", async () => {
   const V1 = CHAT;
-  const V2 = CHAT.replace("seq: u64", "seq: u64\n    tag: string"); // IR changes
+  const V2 = CHAT.replace("seq: u64", "seq: u64\n    tag: char[max 16]"); // IR changes
 
   const sim = createSim();
   document.body.append(sim.el);

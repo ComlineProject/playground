@@ -15,7 +15,7 @@ import { typeLabel, zeroValue, type ProjectShape, type TypeDef } from "./shape.t
 
 const SOURCE = `struct Packet {
     digest: u8[4]
-    tags: string[]
+    tags: u16[max 8]
     ratio: f32
 }
 `;
@@ -27,16 +27,16 @@ function packet(): TypeDef {
   return def;
 }
 
-test("a fixed array keeps its length; a dynamic one has none", () => {
+test("a fixed array keeps its length; a bounded one its maximum", () => {
   const def = packet();
   assert.equal(def.kind, "struct");
   if (def.kind !== "struct") return;
   const [digest, tags, ratio] = def.fields;
   assert.deepEqual(digest.ty, { kind: "array", of: { kind: "prim", name: "u8" }, len: 4 });
-  assert.deepEqual(tags.ty, { kind: "array", of: { kind: "prim", name: "string" } });
+  assert.deepEqual(tags.ty, { kind: "array", of: { kind: "prim", name: "u16" }, max: 8 });
   assert.deepEqual(ratio.ty, { kind: "prim", name: "f32" });
   assert.equal(typeLabel(digest.ty), "u8[4]");
-  assert.equal(typeLabel(tags.ty), "string[]");
+  assert.equal(typeLabel(tags.ty), "u16[max 8]");
 });
 
 test("a fixed array's zero value is already its full length", () => {
