@@ -2,14 +2,17 @@
 /// all fed from the Comline language server (via the WASM worker), so the
 /// editor matches `comline-lsp`.
 ///
-/// The playground holds a *set* of schema files. Highlighting, hover and
-/// autocomplete run against the active buffer; diagnostics come from compiling
-/// the whole set as one package, so cross-file `use` resolves — the linter
-/// keeps only the rows the language server attributed to the active file.
+/// The playground holds a *set* of schema files. Highlighting runs against
+/// the active buffer; hover and autocomplete run against it in the whole set,
+/// so a name from another file (or std) resolves and is offered with its
+/// `use`; diagnostics come from compiling the whole set as one package, so
+/// cross-file `use` resolves — the linter keeps only the rows the language
+/// server attributed to the active file.
 
 import {
   autocompletion,
   completionKeymap,
+  type Completion,
   type CompletionSource,
 } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
@@ -55,7 +58,7 @@ export interface EditorBridge {
   compileProject(files: FileInput[]): Promise<CompileProjectResult>;
   semanticTokens(src: string): Promise<SemanticTokens>;
   hover(files: FileInput[], activePath: string, line: number, character: number): Promise<Hover | null>;
-  completions(src: string, line: number, character: number): Promise<CompletionItem[]>;
+  completions(files: FileInput[], activePath: string, line: number, character: number): Promise<CompletionItem[]>;
 }
 
 /// What the editor needs from the app besides the bridge: a live snapshot of
@@ -162,12 +165,16 @@ function diagnostics(ctx: EditorContext) {
 }
 
 // ── autocomplete ──────────────────────────────────────────────────────────
-function comlineCompletions(bridge: EditorBridge): CompletionSource {
+function comlineCompletions(ctx: EditorContext): CompletionSource {
   return async (cx) => {
     const word = cx.matchBefore(/[\w]*/);
     if (!cx.explicit && (!word || word.from === word.to)) return null;
     const l = cx.state.doc.lineAt(cx.pos);
-    const items = await bridge.completions(cx.state.doc.toString(), l.number - 1, cx.pos - l.from);
+    // The set as it is now, with the active file as typed so far.
+    const active = ctx.activeName();
+    const source = cx.state.doc.toString();
+    const files = ctx.project().map((f) => (f.path === active ? { ...f, source } : f));
+    const items = await ctx.bridge.completions(files, active, l.number - 1, cx.pos - l.from);
     if (items.length === 0) return null;
     return {
       from: word ? word.from : cx.pos,
@@ -175,9 +182,25 @@ function comlineCompletions(bridge: EditorBridge): CompletionSource {
         label: i.label,
         detail: i.detail,
         type: cmCompletionType(i.kind),
-        apply: i.insertTextFormat === 2 ? i.label : (i.insertText ?? i.label),
+        apply: applyCompletion(i),
       })),
     };
+  };
+}
+
+/// What picking `item` writes: its text, and its `additionalTextEdits` — the
+/// `use` line a type from another file needs — in the same change.
+function applyCompletion(item: CompletionItem): Completion["apply"] {
+  const text = item.insertTextFormat === 2 ? item.label : (item.insertText ?? item.label);
+  const extra = item.additionalTextEdits ?? [];
+  if (extra.length === 0) return text;
+  return (view, _completion, from, to) => {
+    const doc = view.state.doc;
+    const changes = view.state.changes([
+      { from, to, insert: text },
+      ...extra.map((e) => ({ from: posOf(doc, e.range.start), to: posOf(doc, e.range.end), insert: e.newText })),
+    ]);
+    view.dispatch({ changes, selection: { anchor: changes.mapPos(to, 1) }, userEvent: "input.complete" });
   };
 }
 
@@ -409,7 +432,7 @@ export function makeState(doc: string, ctx: EditorContext): EditorState {
       theme,
       semanticHighlight(ctx.bridge),
       diagnostics(ctx),
-      autocompletion({ override: [comlineCompletions(ctx.bridge)] }),
+      autocompletion({ override: [comlineCompletions(ctx)] }),
       hoverInfo(ctx),
       keymap.of([
         indentWithTab,

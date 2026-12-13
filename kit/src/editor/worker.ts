@@ -70,6 +70,8 @@ export interface CompletionItem {
   detail?: string;
   insertText?: string;
   insertTextFormat?: number;
+  /** Written along with it: the `use` line a type from another file needs. */
+  additionalTextEdits?: { range: LspRange; newText: string }[];
 }
 export interface Hover {
   contents: unknown;
@@ -81,7 +83,7 @@ type Req =
   | { id: number; cmd: "describeProject"; files: FileInput[] }
   | { id: number; cmd: "semanticTokens"; source: string }
   | { id: number; cmd: "hover"; files: FileInput[]; activePath: string; line: number; character: number }
-  | { id: number; cmd: "completions"; source: string; line: number; character: number };
+  | { id: number; cmd: "completions"; files: FileInput[]; activePath: string; line: number; character: number };
 
 const ready = init();
 
@@ -107,7 +109,7 @@ self.onmessage = async (e: MessageEvent<Req>) => {
         result = hover(req.files, req.activePath, req.line, req.character);
         break;
       case "completions":
-        result = completions(req.source, req.line, req.character);
+        result = completions(req.files, req.activePath, req.line, req.character);
         break;
     }
     (self as unknown as Worker).postMessage({ id: req.id, result });

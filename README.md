@@ -11,8 +11,13 @@ Static — deploys to GitHub Pages, no server.
 
 ```
 wasm/     comline-playground-wasm — the editor's Rust crate, wasm-bindgen surface
-            compile(source)                -> { ok, diagnostics, ir, units }
-            generate(source, target, mode) -> { files, error }
+            compile_project(files)         -> per file: { ok, diagnostics, ir, units },
+                                    the diagnostics comline-lsp gives the same
+                                    package (bounds, settings, imports, ...)
+            generate_project(files, target, mode) -> { files, error }, from what
+                                    `comline build` compiles (core's
+                                    PackageSources, std included); a package
+                                    that doesn't build generates nothing
             encode_request / decode_response  — the same request, for an
                                     external WASI generator, and its answer
                                     checked by comline-codegen's own checks,
@@ -21,13 +26,15 @@ wasm/     comline-playground-wasm — the editor's Rust crate, wasm-bindgen surf
                                     checked the same way (protocol, IR
                                     format, language and version)
             describe_project(files)        -> the schema shape the sim runs on,
-                                    with wire numbers and the comline.handshake@2 Hello
+                                    with wire numbers and the comline.handshake@2 Hello,
+                                    once the package builds
           The package takes core's defaults (comline.call@3,
           comline.handshake@2) and
           has the fixed id 706c617967726f756e64000000000000; its facts are
           a first version's (comline_core::compat::facts_of_context), so
           wire numbers and lines are provisional.
-            semantic_tokens / hover / completions   — the LSP handlers verbatim
+            semantic_tokens / hover / completions   — the LSP handlers verbatim,
+                                    hover and completions over the whole package
           deps: comline-core, comline-codegen, comline-codegen-rust,
                 comline-codegen-typescript, comline-language-server (git rev)
 kit/      comline-web-kit — what the playground shares with the tutorial and

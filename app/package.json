@@ -22,7 +22,7 @@
     "@codemirror/state": "^6.4.0",
     "@codemirror/view": "^6.34.0",
     "@lezer/highlight": "^1.2.3",
-    "comline-examples": "git+https://github.com/ComlineProject/examples.git#546e71f43397960735de8511efdb9da94bcfc791",
+    "comline-examples": "git+https://github.com/ComlineProject/examples.git#c05fcf58a138a8c534b24ca6897e1a7b70b8a82e",
     "comline-web-kit": "workspace:*"
   },
   "devDependencies": {
