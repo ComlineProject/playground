@@ -178,7 +178,7 @@ test("a generator that speaks another protocol is refused", { skip: hostile.skip
   assert.deepEqual(result.files, []);
   assert.equal(
     result.error,
-    "generator `mismatch` speaks generator protocol 7, and this playground speaks protocol 0",
+    "generator `mismatch` speaks generator protocol 7, and this comline speaks protocol 0",
   );
 });
 
