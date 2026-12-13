@@ -1234,6 +1234,7 @@ mod tests {
         protocol::encode(&Response::Generate(protocol::Generated {
             files,
             diagnostics: vec![],
+            fingerprint: None,
         }))
         .unwrap()
     }
