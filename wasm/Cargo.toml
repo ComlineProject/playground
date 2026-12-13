@@ -12,13 +12,13 @@ crate-type = ["cdylib", "rlib"]
 # The same crates the CLI and the language server compose — by git rev, so the
 # playground runs *that* code, not a re-implementation. Keep the `comline-core`
 # rev identical across all of them (one `comline-core` in the tree).
-comline-core = { git = "https://github.com/ComlineProject/core", rev = "bce5f3af11664e1869821ee0bac7c447b0d7fa3e" }
-comline-codegen = { git = "https://github.com/ComlineProject/generation", rev = "cf2883f016f228c4012a148a9a46d2ea349fa21b", features = ["compiler"] }
-comline-codegen-rust = { git = "https://github.com/ComlineProject/comline-rust", rev = "c672bd32247bdb726b8db3fce69a3ad364245433" }
-comline-codegen-typescript = { git = "https://github.com/ComlineProject/comline-typescript", rev = "1792147d251da3379ddd72204a90fd494381adc5" }
+comline-core = { git = "https://github.com/ComlineProject/core", rev = "fc02d16353bb097ff598d39076a02acee9707741" }
+comline-codegen = { git = "https://github.com/ComlineProject/generation", rev = "07ebf2b5a3b9c0c934ea0312ce598965edc76563", features = ["compiler"] }
+comline-codegen-rust = { git = "https://github.com/ComlineProject/comline-rust", rev = "b0372c4bca883093fd4834bf4443bc8d68d9e79f" }
+comline-codegen-typescript = { git = "https://github.com/ComlineProject/comline-typescript", rev = "13d5150fa5072530790dcc0e73d0c38627d8cb54" }
 # The LSP's analysis layer (diagnostics / hover / completion / semantic tokens),
 # without its `tower-lsp` server — builds for wasm32.
-comline-language-server = { git = "https://github.com/ComlineProject/language-server", rev = "90d1e6411fb56acbb8d2a57802f7c6b8d4832e5a", default-features = false }
+comline-language-server = { git = "https://github.com/ComlineProject/language-server", rev = "c3170a239aa6bc80ccd333aff19ae9aea32c671d", default-features = false }
 lsp-types = "0.94"
 rust-sitter = "0.4.5" # parse-error types
 
