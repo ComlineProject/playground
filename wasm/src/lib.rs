@@ -349,7 +349,7 @@ struct CheckedDescription {
 }
 
 /// A generator's answer to [`encode_describe`], checked as the CLI checks
-/// it ([`protocol::check_description`], then [`protocol::select`]) against
+/// it ([`protocol::description`], then [`protocol::select`]) against
 /// what this playground would ask for `target`: the protocol version, the
 /// IR format, and the target's language and version. `name` is the
 /// generator's, for messages (`x.wasm`). `{ language, floor, error: null }`,
@@ -371,25 +371,10 @@ pub fn check_description(bytes: &[u8], name: &str, target: &str) -> JsValue {
 }
 
 fn checked_description(bytes: &[u8], name: &str, target: &str) -> Result<LanguageInfo, String> {
-    let description = match protocol::decode::<Response>(bytes) {
-        Ok(Response::Describe(d)) => d,
-        Ok(Response::Error { message }) => {
-            return Err(format!(
-                "generator `{name}` refused to describe itself: {message}"
-            ))
-        }
-        Ok(Response::Generate(_) | Response::Render(_)) => {
-            return Err(format!(
-                "generator `{name}` answered `Describe` with generated files"
-            ))
-        }
-        Err(e) => {
-            return Err(format!(
-                "generator `{name}` answered with something that isn't a protocol response: {e}"
-            ))
-        }
-    };
-    protocol::check_description(name, &description)?;
+    let response = protocol::decode::<Response>(bytes).map_err(|e| {
+        format!("generator `{name}` answered with something that isn't a protocol response: {e}")
+    })?;
+    let description = protocol::description(name, response)?;
     let (language, version) = target_language(target)?;
     protocol::select(name, &description, language, version).cloned()
 }
@@ -461,26 +446,6 @@ fn build(files: &[FileInput]) -> Result<ProjectContext, String> {
         .map_err(|e| format!("the package doesn't build: {e}"))
 }
 
-/// What `comline generation` reads off a compile: every compiled schema by
-/// its namespace (`a::b`), and which package each came from. The pipeline's
-/// `live_schemas` and `live_provenance`, which are native only.
-fn compiled(
-    context: &ProjectContext,
-) -> (Vec<(String, Vec<FrozenUnit>)>, BTreeMap<String, Provenance>) {
-    let mut schemas = Vec::new();
-    let mut provenance = BTreeMap::new();
-    for schema in &context.schema_contexts {
-        let schema = schema.borrow();
-        let namespace = schema.namespace_joined();
-        provenance.insert(namespace.clone(), schema.provenance.clone().into());
-        let units = schema.frozen_schema.borrow().clone();
-        if let Some(units) = units {
-            schemas.push((namespace, units));
-        }
-    }
-    (schemas, provenance)
-}
-
 /// The request for `target` and `mode` over the package `context` built.
 ///
 /// Built as `comline generation` builds it ([`request::request`]), for a
@@ -495,7 +460,8 @@ fn request_from(
     target: &str,
     mode: &str,
 ) -> Result<GenerateRequest, String> {
-    let (schemas, provenance) = compiled(context);
+    let schemas = request::live_schemas(context);
+    let provenance = request::live_provenance(context);
     if !provenance.values().any(|p| *p == Provenance::Own) {
         return Err("there's no schema to generate from".to_string());
     }
@@ -907,7 +873,8 @@ pub fn describe_project(files: JsValue) -> JsValue {
 /// The package's own schemas `context` compiled, without the std ones they
 /// use.
 fn own_schemas(context: &ProjectContext) -> Vec<(String, Vec<FrozenUnit>)> {
-    let (schemas, provenance) = compiled(context);
+    let schemas = request::live_schemas(context);
+    let provenance = request::live_provenance(context);
     schemas
         .into_iter()
         .filter(|(namespace, _)| provenance.get(namespace) == Some(&Provenance::Own))
