@@ -19,7 +19,8 @@
 //!   `comline-lsp`.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
@@ -28,7 +29,7 @@ use wasm_bindgen::prelude::*;
 use comline_core::package::config::ir::context::ProjectContext;
 use comline_core::package::config::ir::frozen::FrozenUnit as ConfigUnit;
 use comline_core::package::config::ir::interpreter::ProjectInterpreter;
-use comline_core::schema::idl::annotations::{EnvelopeValue, DEFAULT_FORMAT, IMPLICIT_ENVELOPE};
+use comline_core::schema::idl::annotations::{EnvelopeValue, IMPLICIT_ENVELOPE};
 use comline_core::schema::idl::grammar::Declaration;
 use comline_core::schema::ir::compiler::interpreter::incremental::IncrementalInterpreter;
 use comline_core::schema::ir::compiler::import_resolver::ProjectImports;
@@ -40,11 +41,11 @@ use comline_core::schema::ir::frozen::unit_items;
 use comline_core::schema::ir::validation;
 use comline_core::utils::codemap::CodeMap;
 
-use comline_codegen::protocol::{
-    self, Description, FileOut, LanguageInfo, Request, Response, TargetLanguage,
-};
+use comline_codegen::config::{self, ComlineToml, DeclaredLang, Overrides};
+use comline_codegen::protocol::{self, Description, FileOut, LanguageInfo, Request, Response};
+use comline_codegen::request::{self, PackageVersion};
 use comline_codegen::versions::LangVersion;
-use comline_codegen::{GenerateRequest, Mode, PackageMeta};
+use comline_codegen::GenerateRequest;
 
 use comline_language_server::analysis::diagnostics::generate_diagnostics;
 use comline_core::schema::ir::package_wire::apply_package_wire;
@@ -497,6 +498,11 @@ fn generate_request(files: JsValue, target: &str, mode: &str) -> Result<Generate
 }
 
 /// [`generate_request`], over files already read.
+///
+/// Built as `comline generation` builds it ([`request::request`]), for a
+/// target with `comline.toml`'s defaults: the playground has no
+/// `comline.toml`, so only the mode is chosen, and std is generated inline
+/// (there are no dependency bindings to reference in the browser).
 fn request_for(files: &[FileInput], target: &str, mode: &str) -> Result<GenerateRequest, String> {
     let Interpreted {
         schemas,
@@ -508,55 +514,44 @@ fn request_for(files: &[FileInput], target: &str, mode: &str) -> Result<Generate
         return Err("no schema parses".to_string());
     }
 
+    // The generator's own version, named by the generator rather than
+    // restated here.
     let (language, version) = target_language(target)?;
-    let mode = match mode {
-        "lib" => Mode::Lib,
-        _ => Mode::Code,
+    let declared_languages = [DeclaredLang {
+        language: language.to_string(),
+        lang_version: version.to_string(),
+    }];
+    let overrides = Overrides {
+        mode: Some(if mode == "lib" { "lib" } else { "code" }),
+        external_std: Some(false),
+        ..Overrides::default()
     };
-    let mut req = GenerateRequest {
-        mode,
-        schemas,
-        package: PackageMeta {
-            name: "playground".to_string(),
-            version: PACKAGE_VERSION.to_string(),
-        },
-        // The generator's own version, named by the generator rather than
-        // restated here.
-        target: TargetLanguage {
-            language: language.to_string(),
-            version: version.to_string(),
-        },
-        // The playground's congregation declares no `wire`: the default.
-        wire_format: DEFAULT_FORMAT.to_string(),
-        // No dependency bindings to reference in the browser - std is
-        // generated inline, as it was before the flag existed.
-        external_std: false,
-        // The preview shows the checks; whether decoding runs them is a
-        // consumer's `comline.toml` choice the playground has no file for.
-        validate_on_decode: Default::default(),
-        // `async` is a consumer's `comline.toml` choice too: the preview
-        // shows the blocking form.
-        async_api: false,
-        // Filled just below.
-        wire: Default::default(),
-        facts: None,
+    let target = config::resolve(
+        &ComlineToml::default(),
+        &declared_languages,
+        Path::new(""),
+        &overrides,
+    )
+    .map_err(|e| e.to_string())?
+    .remove(0);
+
+    let package = PackageVersion {
+        name: "playground",
+        version: PACKAGE_VERSION,
+        schemas: &schemas,
         // The playground's package has no dependencies; `std` is left out
         // of both, as a sender predating them leaves it.
-        dependencies: Vec::new(),
-        provenance: Default::default(),
+        provenance: &BTreeMap::new(),
+        dependencies: &[],
+        config: context.config_frozen.as_deref().unwrap_or_default(),
+        declared_wire: &declared,
     };
-    comline_codegen::wire::fill(
-        &mut req,
-        comline_core::wire::official::units(),
-        &declared,
-        &Default::default(),
-    )
-    .map_err(|e| format!("{e:#}"))?;
+    let mut req = request::request(&package, &target, BTreeMap::new()).map_err(|e| e.to_string())?;
     // Wire numbers and the rest of `comline.handshake@2`'s facts, for a package that
     // needs them (the default one does). `comline generation` reads them from
     // the package's history; a playground package has none, so they're a
     // first version's.
-    if comline_codegen::facts::needed(&req.schemas, &req.wire) {
+    if comline_codegen::facts::needed_in(&req) {
         req.facts = Some(first_facts(&context)?);
     }
     Ok(req)
@@ -567,11 +562,7 @@ fn request_for(files: &[FileInput], target: &str, mode: &str) -> Result<Generate
 /// declaration order. `context` is the one [`interpret_project`] froze.
 fn first_facts(context: &ProjectContext) -> Result<comline_codegen::facts::PackageFacts, String> {
     let facts = comline_core::compat::facts_of_context(context, PACKAGE_VERSION);
-    // The same fields under the same names: the generator protocol's mirror,
-    // as the CLI converts it.
-    serde_json::to_value(&facts)
-        .and_then(serde_json::from_value)
-        .map_err(|e| format!("the package's facts: {e}"))
+    request::facts_from_core(&facts).map_err(|e| format!("the package's facts: {e:#}"))
 }
 
 /// The shared pipeline behind [`compile_project`] and [`generate_project`]:
