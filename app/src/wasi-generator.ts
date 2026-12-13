@@ -309,7 +309,8 @@ export async function generateWithWasiGenerator(
   mode: string,
   options: RunOptions & PrepareOptions = {},
 ): Promise<GenerateResult> {
-  const who = `generator \`${options.name ?? "generator.wasm"}\``;
+  const name = options.name ?? "generator.wasm";
+  const who = `generator \`${name}\``;
   const stderr: string[] = [];
   const refuse = (error: string): GenerateResult => withStderr({ files: [], error }, stderr);
 
@@ -342,7 +343,7 @@ export async function generateWithWasiGenerator(
   }
   const description = await call(describe);
   if (typeof description === "string") return refuse(description);
-  const checked = check_description(description, who, target) as { error?: string | null };
+  const checked = check_description(description, name, target) as { error?: string | null };
   if (checked.error) return refuse(checked.error);
 
   const encoded = encode_request(files, target, mode) as {

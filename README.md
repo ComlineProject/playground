@@ -15,10 +15,11 @@ wasm/     comline-playground-wasm — the editor's Rust crate, wasm-bindgen surf
             generate(source, target, mode) -> { files, error }
             encode_request / decode_response  — the same request, for an
                                     external WASI generator, and its answer
-                                    checked as the CLI checks it
+                                    checked by comline-codegen's own checks,
+                                    the CLI's
             encode_describe / check_description — the Describe call first,
-                                    checked as the CLI checks it (protocol,
-                                    IR format, language and version)
+                                    checked the same way (protocol, IR
+                                    format, language and version)
             describe_project(files)        -> the schema shape the sim runs on,
                                     with wire numbers and the comline.handshake@2 Hello
           The package takes core's defaults (comline.call@3,

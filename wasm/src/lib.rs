@@ -30,6 +30,7 @@ use comline_core::package::config::ir::context::ProjectContext;
 use comline_core::package::config::ir::frozen::FrozenUnit as ConfigUnit;
 use comline_core::package::config::ir::interpreter::ProjectInterpreter;
 use comline_core::schema::idl::annotations::{EnvelopeValue, IMPLICIT_ENVELOPE};
+use comline_core::schema::idl::constants::SCHEMA_EXTENSION;
 use comline_core::schema::idl::grammar::Declaration;
 use comline_core::schema::ir::compiler::interpreter::incremental::IncrementalInterpreter;
 use comline_core::schema::ir::compiler::import_resolver::ProjectImports;
@@ -44,8 +45,7 @@ use comline_core::utils::codemap::CodeMap;
 use comline_codegen::config::{self, ComlineToml, DeclaredLang, Overrides};
 use comline_codegen::protocol::{self, Description, FileOut, LanguageInfo, Request, Response};
 use comline_codegen::request::{self, PackageVersion};
-use comline_codegen::versions::LangVersion;
-use comline_codegen::GenerateRequest;
+use comline_codegen::{GenerateRequest, Registry};
 
 use comline_language_server::analysis::diagnostics::generate_diagnostics;
 use comline_core::schema::ir::package_wire::apply_package_wire;
@@ -79,10 +79,6 @@ pub const PACKAGE_ID: &str = "706c617967726f756e64000000000000";
 /// it has no history. Its numbers are provisional, as a first build's are
 /// until `comline release`.
 const PACKAGE_VERSION: &str = "0.1.0";
-
-/// Schema file extension (`comline-core`'s `SCHEMA_EXTENSION`), stripped when
-/// turning a virtual file name into a namespace.
-const SCHEMA_EXT: &str = ".ids";
 
 fn uri() -> Url {
     Url::parse("file:///playground.ids").expect("static uri")
@@ -177,12 +173,7 @@ pub fn generate_project(files: JsValue, target: &str, mode: &str) -> JsValue {
         }
     };
 
-    let generated = match req.target.language.as_str() {
-        "rust" => comline_codegen_rust::generate_rust(&req),
-        _ => comline_codegen_typescript::generate_typescript(&req),
-    };
-
-    to_js(&match generated {
+    to_js(&match generate(&req) {
         Ok(files) => GenerateResult {
             files: files
                 .into_iter()
@@ -193,9 +184,9 @@ pub fn generate_project(files: JsValue, target: &str, mode: &str) -> JsValue {
                 .collect(),
             error: None,
         },
-        Err(e) => GenerateResult {
+        Err(error) => GenerateResult {
             files: vec![],
-            error: Some(e.to_string()),
+            error: Some(error),
         },
     })
 }
@@ -243,17 +234,13 @@ pub fn encode_request(files: JsValue, target: &str, mode: &str) -> JsValue {
     })
 }
 
-/// The most generated file contents one response may carry, all files
-/// together: the CLI's limit (`external::GENERATED_CAP`).
-pub const GENERATED_CAP: usize = 256 * 1024 * 1024;
-
 /// An external generator's stdout, decoded into what [`generate_project`]
-/// returns: `{ files, error }`. Checked as the CLI checks it: an error
-/// response, a description, a bad path or too much output is refused
-/// whole, with nothing in `files`.
+/// returns: `{ files, error }`. Checked as the CLI checks it
+/// ([`protocol::generated_files`]): an error response, a description, a bad
+/// path or too much output is refused whole, with nothing in `files`.
 #[wasm_bindgen]
 pub fn decode_response(bytes: &[u8]) -> JsValue {
-    let result = match checked_files(bytes, GENERATED_CAP) {
+    let result = match checked_files(bytes) {
         Ok(files) => GenerateResult {
             files: files
                 .into_iter()
@@ -303,14 +290,14 @@ struct CheckedDescription {
 }
 
 /// A generator's answer to [`encode_describe`], checked as the CLI checks
-/// it (`External::describe`, then `external::select`) against what this
-/// playground would ask for `target`: the protocol version, the IR format,
-/// and the target's language and version. `who` names the generator in
-/// messages (`` generator `x.wasm` ``). `{ language, floor, error: null }`,
+/// it ([`protocol::check_description`], then [`protocol::select`]) against
+/// what this playground would ask for `target`: the protocol version, the
+/// IR format, and the target's language and version. `name` is the
+/// generator's, for messages (`x.wasm`). `{ language, floor, error: null }`,
 /// or `{ language: null, floor: null, error }`.
 #[wasm_bindgen]
-pub fn check_description(bytes: &[u8], who: &str, target: &str) -> JsValue {
-    to_js(&match checked_description(bytes, who, target) {
+pub fn check_description(bytes: &[u8], name: &str, target: &str) -> JsValue {
+    to_js(&match checked_description(bytes, name, target) {
         Ok(info) => CheckedDescription {
             language: Some(info.id.clone()),
             floor: Some(info.versions.floor.clone()),
@@ -324,94 +311,28 @@ pub fn check_description(bytes: &[u8], who: &str, target: &str) -> JsValue {
     })
 }
 
-fn checked_description(bytes: &[u8], who: &str, target: &str) -> Result<LanguageInfo, String> {
+fn checked_description(bytes: &[u8], name: &str, target: &str) -> Result<LanguageInfo, String> {
     let description = match protocol::decode::<Response>(bytes) {
         Ok(Response::Describe(d)) => d,
         Ok(Response::Error { message }) => {
-            return Err(format!("{who} refused to describe itself: {message}"))
+            return Err(format!(
+                "generator `{name}` refused to describe itself: {message}"
+            ))
         }
         Ok(Response::Generate(_) | Response::Render(_)) => {
-            return Err(format!("{who} answered `Describe` with generated files"))
+            return Err(format!(
+                "generator `{name}` answered `Describe` with generated files"
+            ))
         }
         Err(e) => {
             return Err(format!(
-                "{who} answered with something that isn't a protocol response: {e}"
+                "generator `{name}` answered with something that isn't a protocol response: {e}"
             ))
         }
     };
-    check_versions(&description, who)?;
+    protocol::check_description(name, &description)?;
     let (language, version) = target_language(target)?;
-    select(who, &description, language, version).cloned()
-}
-
-/// The CLI's protocol and IR checks (`External::describe`).
-fn check_versions(description: &Description, who: &str) -> Result<(), String> {
-    let (min, max) = description.protocols;
-    let ours = protocol::PROTOCOL_VERSION;
-    if !(min..=max).contains(&ours) {
-        let theirs = if min == max {
-            min.to_string()
-        } else {
-            format!("{min} to {max}")
-        };
-        return Err(format!(
-            "{who} speaks generator protocol {theirs}, and this playground speaks protocol {ours}"
-        ));
-    }
-    let ir = protocol::IR_FORMAT;
-    if !description.ir_formats.contains(&ir) {
-        return Err(format!(
-            "{who} reads IR format {}, and this playground writes IR format {ir}",
-            list(description.ir_formats.iter())
-        ));
-    }
-    Ok(())
-}
-
-/// `items` as `a, b, c`, or `none`.
-fn list<T: std::fmt::Display>(items: impl Iterator<Item = T>) -> String {
-    let all: Vec<String> = items.map(|i| i.to_string()).collect();
-    if all.is_empty() {
-        "none".to_string()
-    } else {
-        all.join(", ")
-    }
-}
-
-/// The entry of `description` for `language#version`: the newest floor at
-/// or below the version. The CLI's `external::select`.
-fn select<'d>(
-    who: &str,
-    description: &'d Description,
-    language: &str,
-    version: &str,
-) -> Result<&'d LanguageInfo, String> {
-    let offered: Vec<&LanguageInfo> = description
-        .languages
-        .iter()
-        .filter(|l| l.id.eq_ignore_ascii_case(language))
-        .collect();
-    if offered.is_empty() {
-        return Err(format!(
-            "{who} doesn't generate `{language}`; it offers {}",
-            list(description.languages.iter().map(|l| format!("`{}`", l.id)))
-        ));
-    }
-    let declared = LangVersion::parse(version).ok_or_else(|| {
-        format!("`{language}#{version}`: `{version}` isn't a version - expected dotted numbers, like `1.70.0`")
-    })?;
-    offered
-        .iter()
-        .filter_map(|l| LangVersion::parse(&l.versions.floor).map(|floor| (floor, *l)))
-        .filter(|(floor, _)| *floor <= declared)
-        .max_by(|a, b| a.0.cmp(&b.0))
-        .map(|(_, l)| l)
-        .ok_or_else(|| {
-            format!(
-                "{who} handles `{language}` from {} on, not `{version}`",
-                list(offered.iter().map(|l| format!("`{}`", l.versions.floor)))
-            )
-        })
+    protocol::select(name, &description, language, version).cloned()
 }
 
 /// The language and version the playground generates `target` for: the
@@ -424,66 +345,31 @@ fn target_language(target: &str) -> Result<(&'static str, &'static str), String>
     }
 }
 
-/// The files in an encoded response, after the CLI's checks
-/// (`external::files`), with at most `cap` bytes of contents in all.
-fn checked_files(bytes: &[u8], cap: usize) -> Result<Vec<FileOut>, String> {
-    let who = "the generator";
-    let generated = match protocol::decode::<Response>(bytes) {
-        Ok(Response::Generate(generated)) => generated,
-        Ok(Response::Error { message }) => return Err(format!("{who}: {message}")),
-        Ok(Response::Describe(_)) => {
-            return Err(format!("{who} answered `Generate` with a description"))
-        }
-        Ok(Response::Render(_)) => {
-            return Err(format!(
-                "{who} answered `Generate` with rendered documentation"
-            ))
-        }
-        Err(e) => return Err(format!("{who}'s response doesn't decode: {e}")),
-    };
-    let mut total = 0usize;
-    for file in &generated.files {
-        check_path(&file.path).map_err(|why| {
-            format!(
-                "{who} returned the path `{}`, which {why}; nothing was written",
-                file.path.escape_debug()
-            )
-        })?;
-        total = total.saturating_add(file.contents.len());
-    }
-    if total > cap {
-        return Err(format!(
-            "{who} generated {total} bytes, over the {cap}-byte limit; nothing was written"
-        ));
-    }
-    Ok(generated.files)
+/// The generators this playground has: the CLI's built-ins, each
+/// registering itself as it does in the CLI.
+fn generator_registry() -> Registry {
+    let mut registry = Registry::new();
+    comline_codegen_rust::register(&mut registry);
+    comline_codegen_typescript::register(&mut registry);
+    registry
 }
 
-/// Why `path` can't be a generated file's path, if it can't: the CLI's rule
-/// (`external::check_path`). It must be relative, `/`-separated and
-/// normalized.
-fn check_path(path: &str) -> Result<(), &'static str> {
-    if path.is_empty() {
-        return Err("is empty");
-    }
-    if path.contains('\0') {
-        return Err("contains a NUL");
-    }
-    if path.contains('\\') {
-        return Err("contains a `\\` (a generated path is `/`-separated)");
-    }
-    if path.starts_with('/') {
-        return Err("is absolute");
-    }
-    for component in path.split('/') {
-        match component {
-            "" => return Err("has an empty component"),
-            "." | ".." => return Err("isn't normalized (it has a `.` or `..` component)"),
-            c if c.contains(':') => return Err("has a `:` (a drive or stream prefix on Windows)"),
-            _ => {}
-        }
-    }
-    Ok(())
+/// What the linked generator for `req`'s target generates from it, picked
+/// as `comline generation` picks a built-in.
+fn generate(req: &GenerateRequest) -> Result<Vec<comline_codegen::GeneratedFile>, String> {
+    let resolved = generator_registry()
+        .resolve(&req.target.language, &req.target.version)
+        .map_err(|e| e.to_string())?;
+    (resolved.generator.generate)(req).map_err(|e| e.to_string())
+}
+
+/// The files in an encoded response from an external generator, after the
+/// CLI's checks.
+fn checked_files(bytes: &[u8]) -> Result<Vec<FileOut>, String> {
+    let who = "the generator";
+    let response = protocol::decode::<Response>(bytes)
+        .map_err(|e| format!("{who}'s response doesn't decode: {e}"))?;
+    protocol::generated_files(who, response).map(|generated| generated.files)
 }
 
 /// The request for `target` and `mode` over the whole file set, with its
@@ -754,7 +640,10 @@ struct Interpreted {
 /// `chat.ids` → `["chat"]`, `wire/frame.ids` → `["wire", "frame"]`. Falls back
 /// to `["main"]` for an empty or extension-only name.
 fn namespace_segments(path: &str) -> Vec<String> {
-    let stem = path.strip_suffix(SCHEMA_EXT).unwrap_or(path);
+    let stem = path
+        .strip_suffix(SCHEMA_EXTENSION)
+        .and_then(|stem| stem.strip_suffix('.'))
+        .unwrap_or(path);
     let segments: Vec<String> = stem
         .split('/')
         .filter(|s| !s.is_empty())
@@ -1323,28 +1212,6 @@ fn to_js<T: Serialize>(value: &T) -> JsValue {
 mod tests {
     use super::*;
 
-    #[test]
-    fn generated_paths_follow_the_clis_rule() {
-        for good in ["a.rs", "src/lib.rs", "a/b/c.ts", "..a", "a.."] {
-            assert_eq!(check_path(good), Ok(()), "{good}");
-        }
-        for bad in [
-            "",
-            "/etc/passwd",
-            "../x",
-            "a/../b",
-            "./a",
-            "a//b",
-            "a/",
-            "a\\b",
-            "c:/x",
-            "a/b:c",
-            "a\0b",
-        ] {
-            assert!(check_path(bad).is_err(), "{bad:?}");
-        }
-    }
-
     fn response(files: Vec<FileOut>) -> Vec<u8> {
         protocol::encode(&Response::Generate(protocol::Generated {
             files,
@@ -1365,7 +1232,7 @@ mod tests {
                 contents: vec![],
             },
         ];
-        let error = checked_files(&response(files), GENERATED_CAP).unwrap_err();
+        let error = checked_files(&response(files)).unwrap_err();
         assert!(
             error.contains("`../escape.rs`") && error.contains("nothing was written"),
             "{error}"
@@ -1379,10 +1246,10 @@ mod tests {
         })
         .unwrap();
         assert_eq!(
-            checked_files(&error, GENERATED_CAP).unwrap_err(),
+            checked_files(&error).unwrap_err(),
             "the generator: no"
         );
-        assert!(checked_files(b"not cbor", GENERATED_CAP)
+        assert!(checked_files(b"not cbor")
             .unwrap_err()
             .contains("doesn't decode"));
     }
@@ -1416,7 +1283,7 @@ mod tests {
         .unwrap()
     }
 
-    const WHO: &str = "generator `g.wasm`";
+    const NAME: &str = "g.wasm";
 
     #[test]
     fn a_description_is_checked_as_the_cli_checks_it() {
@@ -1426,20 +1293,20 @@ mod tests {
             vec![ir],
             &[("rust", "1.0.0"), ("rust", "1.80.0"), ("rust", "9.0.0")],
         );
-        let picked = checked_description(&good, WHO, "rust").unwrap();
+        let picked = checked_description(&good, NAME, "rust").unwrap();
         assert_eq!(picked.versions.floor, "1.80.0");
 
         let error = checked_description(
             &description((7, 7), vec![ir], &[("rust", "1.0.0")]),
-            WHO,
+            NAME,
             "rust",
         )
         .unwrap_err();
         assert_eq!(
             error,
-            format!("{WHO} speaks generator protocol 7, and this playground speaks protocol {p}")
+            format!("generator `{NAME}` speaks generator protocol 7, and this comline speaks protocol {p}")
         );
-        let error = checked_description(&description((p + 1, p + 3), vec![ir], &[]), WHO, "rust")
+        let error = checked_description(&description((p + 1, p + 3), vec![ir], &[]), NAME, "rust")
             .unwrap_err();
         assert!(
             error.contains(&format!("protocol {} to {}", p + 1, p + 3)),
@@ -1448,39 +1315,39 @@ mod tests {
 
         let error = checked_description(
             &description((p, p), vec![ir + 1], &[("rust", "1.0.0")]),
-            WHO,
+            NAME,
             "rust",
         )
         .unwrap_err();
         assert_eq!(
             error,
             format!(
-                "{WHO} reads IR format {}, and this playground writes IR format {ir}",
+                "generator `{NAME}` reads IR format {}, and this comline writes IR format {ir}",
                 ir + 1
             )
         );
 
         let error = checked_description(
             &description((p, p), vec![ir], &[("go", "1.0")]),
-            WHO,
+            NAME,
             "rust",
         )
         .unwrap_err();
         assert_eq!(
             error,
-            format!("{WHO} doesn't generate `rust`; it offers `go`")
+            format!("generator `{NAME}` doesn't generate `rust`; it offers `go`")
         );
 
         let error = checked_description(
             &description((p, p), vec![ir], &[("rust", "9.0.0")]),
-            WHO,
+            NAME,
             "rust",
         )
         .unwrap_err();
         assert_eq!(
             error,
             format!(
-                "{WHO} handles `rust` from `9.0.0` on, not `{}`",
+                "generator `{NAME}` handles `rust` from `9.0.0` on, not `{}`",
                 comline_codegen_rust::LANG_VERSION
             )
         );
@@ -1493,15 +1360,23 @@ mod tests {
         })
         .unwrap();
         assert_eq!(
-            checked_description(&error, WHO, "rust").unwrap_err(),
-            format!("{WHO} refused to describe itself: no")
+            checked_description(&error, NAME, "rust").unwrap_err(),
+            format!("generator `{NAME}` refused to describe itself: no")
         );
-        assert!(checked_description(&response(vec![]), WHO, "rust")
+        assert!(checked_description(&response(vec![]), NAME, "rust")
             .unwrap_err()
             .contains("with generated files"));
-        assert!(checked_description(b"junk", WHO, "rust")
+        assert!(checked_description(b"junk", NAME, "rust")
             .unwrap_err()
             .contains("isn't a protocol response"));
+    }
+
+    #[test]
+    fn a_file_name_minus_its_schema_extension_is_its_namespace() {
+        assert_eq!(namespace_segments("chat.ids"), ["chat"]);
+        assert_eq!(namespace_segments("wire/frame.ids"), ["wire", "frame"]);
+        assert_eq!(namespace_segments("aids"), ["aids"]);
+        assert_eq!(namespace_segments(".ids"), ["main"]);
     }
 
     #[test]
@@ -1510,24 +1385,6 @@ mod tests {
         assert_eq!(request, Request::describe());
     }
 
-    #[test]
-    fn output_over_the_cap_is_refused() {
-        let files = vec![
-            FileOut {
-                path: "a".into(),
-                contents: vec![0; 8],
-            },
-            FileOut {
-                path: "b".into(),
-                contents: vec![0; 9],
-            },
-        ];
-        let bytes = response(files);
-        assert_eq!(checked_files(&bytes, 17).map(|f| f.len()), Ok(2));
-        assert!(checked_files(&bytes, 16)
-            .unwrap_err()
-            .contains("over the 16-byte limit"));
-    }
     use comline_core::schema::ir::frozen::unit::ConfigValue;
 
     fn envelope_param(written: &str) -> Vec<FrozenUnit> {
@@ -1678,11 +1535,7 @@ mod tests {
                 ],
                 "{facts:?}"
             );
-            let generated = match target {
-                "rust" => comline_codegen_rust::generate_rust(&req),
-                _ => comline_codegen_typescript::generate_typescript(&req),
-            };
-            let files = generated.unwrap_or_else(|e| panic!("{target}: {e:#}"));
+            let files = generate(&req).unwrap_or_else(|e| panic!("{target}: {e}"));
             assert!(!files.is_empty(), "{target}");
         }
     }
@@ -1695,7 +1548,7 @@ mod tests {
         }];
         let req = request_for(&files, "rust", "code").unwrap();
         assert!(req.facts.is_none());
-        comline_codegen_rust::generate_rust(&req).unwrap();
+        generate(&req).unwrap();
     }
 
     #[test]
