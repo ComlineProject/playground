@@ -63,8 +63,8 @@ export function createCompiler(opts: CompilerOpts = {}): Compiler {
       unwrap<SemanticTokens>({ cmd: "semanticTokens", source }, { data: [] }),
     hover: (files, activePath, line, character) =>
       unwrap<Hover | null>({ cmd: "hover", files, activePath, line, character }, null),
-    completions: (source, line, character) =>
-      unwrap<CompletionItem[]>({ cmd: "completions", source, line, character }, []),
+    completions: (files, activePath, line, character) =>
+      unwrap<CompletionItem[]>({ cmd: "completions", files, activePath, line, character }, []),
     generateProject: (files, target, mode) =>
       unwrap<GenerateResult>({ cmd: "generateProject", files, target, mode }, { files: [], error: "wasm error" }),
     describeProject: (files) =>

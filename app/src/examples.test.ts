@@ -1,6 +1,7 @@
 /// Every example schema (from the `comline-examples` git dependency) compiles
-/// against *this* build of the editor wasm — so a `comline-core` change that
-/// breaks one is caught here, not in the playground UI.
+/// against *this* build of the editor wasm with no error in any file — so a
+/// `comline-core` or language server change that breaks one is caught here,
+/// not in the playground UI.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -29,10 +30,13 @@ for (const ex of examples as Example[]) {
     );
     const res = compile_project(
       ex.files.map((f) => ({ path: f.name, source: f.source })),
-    ) as { diagnostics?: { severity?: unknown; message?: string }[] };
-    const errors = (res.diagnostics ?? []).filter(
-      (d) => d.severity === "error" || d.severity === 1 || d.severity === "Error",
-    );
-    assert.equal(errors.length, 0, `diagnostics: ${JSON.stringify(errors)}`);
+    ) as { files: { path: string; ok: boolean; diagnostics: { severity?: number; message?: string }[] }[] };
+    assert.equal(res.files.length, ex.files.length, "a report per file");
+    for (const file of res.files) {
+      // LSP severity: 1 is an error.
+      const errors = file.diagnostics.filter((d) => d.severity === 1);
+      assert.equal(errors.length, 0, `${file.path}: ${JSON.stringify(errors)}`);
+      assert.ok(file.ok, `${file.path} builds`);
+    }
   });
 }

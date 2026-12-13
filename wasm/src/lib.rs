@@ -8,15 +8,15 @@
 //! it inside a package.
 //!
 //! - [`compile_project`]  — parse + freeze every file with cross-file `use`
-//!   resolution, then per-file diagnostics (parse errors + `comline-core`
-//!   validation) and per-file IR.
+//!   resolution, then per-file diagnostics, which are `comline-lsp`'s for the
+//!   same package, and per-file IR.
 //! - [`generate_project`] — the whole set's frozen IR → generated files.
 //! - [`describe_project`] — the frozen IR as a machine-readable protocol
 //!   description (namespace, `ir_hash`, functions, errors, types) for the
 //!   simulation to drive.
 //! - [`semantic_tokens`] / [`hover`] / [`completions`] — the LSP handlers, run
-//!   against the active file, so highlighting / hover / autocomplete match
-//!   `comline-lsp`.
+//!   against the active file in the whole package (std included), so
+//!   highlighting / hover / autocomplete match `comline-lsp`.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
@@ -26,32 +26,37 @@ use std::rc::Rc;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
+use comline_core::package::build::PackageSources;
 use comline_core::package::config::ir::context::ProjectContext;
-use comline_core::package::config::ir::frozen::FrozenUnit as ConfigUnit;
 use comline_core::package::config::ir::interpreter::ProjectInterpreter;
 use comline_core::schema::idl::annotations::{EnvelopeValue, IMPLICIT_ENVELOPE};
 use comline_core::schema::idl::constants::SCHEMA_EXTENSION;
 use comline_core::schema::idl::grammar::Declaration;
 use comline_core::schema::ir::compiler::interpreter::incremental::IncrementalInterpreter;
-use comline_core::schema::ir::compiler::import_resolver::ProjectImports;
 use comline_core::schema::ir::context::SchemaContext;
 use comline_core::schema::ir::frozen::schema_ir_hash;
 use comline_core::schema::ir::frozen::types::{PrimitiveType, TypeRef as FrozenType};
 use comline_core::schema::ir::frozen::unit::FrozenUnit;
 use comline_core::schema::ir::frozen::unit_items;
-use comline_core::schema::ir::validation;
 use comline_core::utils::codemap::CodeMap;
 
 use comline_codegen::config::{self, ComlineToml, DeclaredLang, Overrides};
-use comline_codegen::protocol::{self, Description, FileOut, LanguageInfo, Request, Response};
+use comline_codegen::protocol::{
+    self, Description, FileOut, LanguageInfo, Provenance, Request, Response,
+};
 use comline_codegen::request::{self, PackageVersion};
 use comline_codegen::{GenerateRequest, Registry};
 
-use comline_language_server::analysis::diagnostics::generate_diagnostics;
 use comline_core::schema::ir::package_wire::apply_package_wire;
+use comline_language_server::analysis::diagnostics::{
+    generate_diagnostics, project_diagnostics_with,
+};
+use comline_language_server::analysis::names::Names;
+use comline_language_server::analysis::project::Project;
+use comline_language_server::analysis::source::SourceFile;
+use comline_language_server::analysis::stdlib;
 use comline_language_server::handlers::{completion, hovers::ids as hover_h, semantic_tokens};
 use comline_language_server::parser;
-use comline_language_server::util::byte_range_to_lsp_range;
 
 use lsp_types::{Diagnostic, DiagnosticSeverity, Position, Range, Url};
 
@@ -84,11 +89,65 @@ fn uri() -> Url {
     Url::parse("file:///playground.ids").expect("static uri")
 }
 
-/// A virtual file's own URI, for multi-file hover — the exact form doesn't
-/// matter (hover never surfaces it back to the caller), it only needs to be
-/// distinct per file.
-fn file_uri(path: &str) -> Url {
-    Url::parse(&format!("file:///{path}")).unwrap_or_else(|_| uri())
+/// Where the language server's view of the package ([`package_view`]) has
+/// the virtual file `path`: under the `src/` of the package whose
+/// `config.idp` is [`CONGREGATION`], so the namespace it reads off the path
+/// is the one [`namespace_segments`] gives.
+fn schema_uri(path: &str) -> Url {
+    let namespace = namespace_segments(path).join("/");
+    Url::parse(&format!(
+        "file:///playground/src/{namespace}.{SCHEMA_EXTENSION}"
+    ))
+    .unwrap_or_else(|_| uri())
+}
+
+/// The package as `comline-lsp` hands it to its analysis: its files,
+/// [`CONGREGATION`] as its `config.idp`, and std.
+fn package_view(files: &[FileInput]) -> Vec<SourceFile> {
+    let mut view: Vec<SourceFile> = files
+        .iter()
+        .map(|f| SourceFile::local(schema_uri(&f.path), f.source.clone()))
+        .collect();
+    view.push(SourceFile::local(
+        Url::parse("file:///playground/config.idp").expect("static uri"),
+        CONGREGATION.to_string(),
+    ));
+    view.extend(stdlib::files(&stdlib::root()));
+    view
+}
+
+/// The file `active_path` of [`package_view`], and every other file there,
+/// as the language server's handlers take them.
+fn active_in_package(
+    files: &[FileInput],
+    active_path: &str,
+) -> Option<(SourceFile, Vec<SourceFile>)> {
+    files.iter().find(|f| f.path == active_path)?;
+    let active = schema_uri(active_path);
+    let (here, others): (Vec<SourceFile>, Vec<SourceFile>) = package_view(files)
+        .into_iter()
+        .partition(|f| f.uri == active);
+    Some((here.into_iter().next()?, others))
+}
+
+/// Each file's diagnostics as `comline-lsp` publishes them for the same
+/// package: a file that parses gets the project's (core's validation, the
+/// imports it can't see from one file, settings, bounds, what the edition
+/// deprecates, the connection), one that doesn't its parse errors.
+fn editor_diagnostics(files: &[FileInput]) -> Vec<Vec<Diagnostic>> {
+    let view = package_view(files);
+    let project = Project::new(view.iter());
+    let names = Names::of(&project);
+    files
+        .iter()
+        .zip(&view)
+        .map(|(f, file)| match project.index_of(&file.uri) {
+            Some(index) => project_diagnostics_with(&project, &names, index),
+            None => parser::parse(&f.source)
+                .map(|parsed| generate_diagnostics(&f.source, &parsed.errors))
+                .unwrap_or_default(),
+        })
+        .collect()
 }
 
 #[wasm_bindgen(start)]
@@ -144,7 +203,7 @@ pub fn compile_project(files: JsValue) -> JsValue {
             })
         }
     };
-    to_js(&interpret_project(&files).report)
+    to_js(&interpret_project(&files))
 }
 
 #[derive(Serialize)]
@@ -384,20 +443,61 @@ fn generate_request(files: JsValue, target: &str, mode: &str) -> Result<Generate
 }
 
 /// [`generate_request`], over files already read.
+fn request_for(files: &[FileInput], target: &str, mode: &str) -> Result<GenerateRequest, String> {
+    request_from(&build(files)?, target, mode)
+}
+
+/// The package as `comline build` compiles it, from memory
+/// ([`PackageSources`]): [`CONGREGATION`] as its `config.idp`, each file in
+/// its namespace, and the std schemas they use. The build's error when it
+/// wouldn't build, as `comline generation` refuses to generate then.
+fn build(files: &[FileInput]) -> Result<ProjectContext, String> {
+    files
+        .iter()
+        .fold(PackageSources::new().config(CONGREGATION), |sources, f| {
+            sources.schema(namespace_segments(&f.path), f.source.clone())
+        })
+        .compile()
+        .map_err(|e| format!("the package doesn't build: {e}"))
+}
+
+/// What `comline generation` reads off a compile: every compiled schema by
+/// its namespace (`a::b`), and which package each came from. The pipeline's
+/// `live_schemas` and `live_provenance`, which are native only.
+fn compiled(
+    context: &ProjectContext,
+) -> (Vec<(String, Vec<FrozenUnit>)>, BTreeMap<String, Provenance>) {
+    let mut schemas = Vec::new();
+    let mut provenance = BTreeMap::new();
+    for schema in &context.schema_contexts {
+        let schema = schema.borrow();
+        let namespace = schema.namespace_joined();
+        provenance.insert(namespace.clone(), schema.provenance.clone().into());
+        let units = schema.frozen_schema.borrow().clone();
+        if let Some(units) = units {
+            schemas.push((namespace, units));
+        }
+    }
+    (schemas, provenance)
+}
+
+/// The request for `target` and `mode` over the package `context` built.
 ///
 /// Built as `comline generation` builds it ([`request::request`]), for a
 /// target with `comline.toml`'s defaults: the playground has no
 /// `comline.toml`, so only the mode is chosen, and std is generated inline
-/// (there are no dependency bindings to reference in the browser).
-fn request_for(files: &[FileInput], target: &str, mode: &str) -> Result<GenerateRequest, String> {
-    let Interpreted {
-        schemas,
-        declared,
-        context,
-        ..
-    } = interpret_project(files);
-    if schemas.is_empty() {
-        return Err("no schema parses".to_string());
+/// (there are no dependency bindings to reference in the browser). Its wire
+/// is filled the way `comline generation` fills it: the official mappings,
+/// then what the package declares (nothing: core refuses `wire.declares`
+/// in a package in memory).
+fn request_from(
+    context: &ProjectContext,
+    target: &str,
+    mode: &str,
+) -> Result<GenerateRequest, String> {
+    let (schemas, provenance) = compiled(context);
+    if !provenance.values().any(|p| *p == Provenance::Own) {
+        return Err("there's no schema to generate from".to_string());
     }
 
     // The generator's own version, named by the generator rather than
@@ -421,46 +521,48 @@ fn request_for(files: &[FileInput], target: &str, mode: &str) -> Result<Generate
     .map_err(|e| e.to_string())?
     .remove(0);
 
+    let config = context.config_frozen.as_deref().unwrap_or_default();
+    let declared_wire = request::wire_declarations(config);
+    let dependencies = request::dependency_names(&provenance);
     let package = PackageVersion {
         name: "playground",
         version: PACKAGE_VERSION,
         schemas: &schemas,
-        // The playground's package has no dependencies; `std` is left out
-        // of both, as a sender predating them leaves it.
-        provenance: &BTreeMap::new(),
-        dependencies: &[],
-        config: context.config_frozen.as_deref().unwrap_or_default(),
-        declared_wire: &declared,
+        provenance: &provenance,
+        dependencies: &dependencies,
+        config,
+        declared_wire: &declared_wire,
     };
-    let mut req = request::request(&package, &target, BTreeMap::new()).map_err(|e| e.to_string())?;
+    let mut req =
+        request::request(&package, &target, BTreeMap::new()).map_err(|e| e.to_string())?;
     // Wire numbers and the rest of `comline.handshake@2`'s facts, for a package that
     // needs them (the default one does). `comline generation` reads them from
     // the package's history; a playground package has none, so they're a
     // first version's.
     if comline_codegen::facts::needed_in(&req) {
-        req.facts = Some(first_facts(&context)?);
+        req.facts = Some(first_facts(context)?);
     }
     Ok(req)
 }
 
 /// The facts of the playground's package as its first build would record
 /// them: every line and "since" at [`PACKAGE_VERSION`], numbers in
-/// declaration order. `context` is the one [`interpret_project`] froze.
+/// declaration order. `context` is the one [`build`] compiled.
 fn first_facts(context: &ProjectContext) -> Result<comline_codegen::facts::PackageFacts, String> {
     let facts = comline_core::compat::facts_of_context(context, PACKAGE_VERSION);
     request::facts_from_core(&facts).map_err(|e| format!("the package's facts: {e:#}"))
 }
 
-/// The shared pipeline behind [`compile_project`] and [`generate_project`]:
-/// build a `ProjectContext` from the cleanly-parsing files, then interpret each
-/// one with full project context (so `use` across files resolves) and validate
-/// it.
+/// What [`compile_project`] reports of each file: the editor's diagnostics,
+/// and its IR. A file's IR is frozen with the whole set as context (so
+/// `use` across files resolves) whether or not the package builds, so it
+/// shows while another file has errors; generation and the description wait
+/// for the package to build ([`build`]).
 ///
 /// The package's envelope and handshake (its own, or core's defaults) are
 /// frozen into every protocol that doesn't write one, as `comline build`
-/// does, so the IR, the description and the generated code all show what
-/// the wire runs.
-fn interpret_project(files: &[FileInput]) -> Interpreted {
+/// does, so the IR shows what the wire runs.
+fn interpret_project(files: &[FileInput]) -> CompileProjectResult {
     let mut context =
         ProjectInterpreter::from_config_source(CONGREGATION).expect("static congregation parses");
     // Frozen as a build freezes it: its `id` is in the facts.
@@ -470,32 +572,17 @@ fn interpret_project(files: &[FileInput]) -> Interpreted {
         )
         .expect("static congregation interprets"),
     );
-    // The wire entries the package declares, for `wire::fill`. The
-    // congregation is in memory, so it declares none: core reads a wire
-    // entry's profile from the package directory.
-    let declared: Vec<ConfigUnit> = context
-        .config_frozen
-        .iter()
-        .flatten()
-        .filter(|u| matches!(u, ConfigUnit::WireDeclaration { .. }))
-        .cloned()
-        .collect();
-
     struct Parsed {
         segments: Vec<String>,
         decls: Option<Vec<rust_sitter::Spanned<Declaration>>>,
-        parse_diags: Vec<Diagnostic>,
     }
 
     // First pass: parse everything, register the good ones on the context so
     // later files' `use` statements can see them.
     let mut parsed: Vec<Parsed> = Vec::with_capacity(files.len());
-    // Where this package's own schema contexts start.
-    let own_contexts = context.schema_contexts.len();
     for f in files {
         let segments = namespace_segments(&f.path);
         let pr = parser::parse(&f.source).expect("parser never errors internally");
-        let parse_diags = generate_diagnostics(&f.source, &pr.errors);
         let decls = pr.document.map(|d| d.0);
 
         if let Some(decls) = &decls {
@@ -507,11 +594,7 @@ fn interpret_project(files: &[FileInput]) -> Interpreted {
                     CodeMap::new(),
                 ))));
         }
-        parsed.push(Parsed {
-            segments,
-            decls,
-            parse_diags,
-        });
+        parsed.push(Parsed { segments, decls });
     }
 
     // Second pass: interpret each file against the whole context.
@@ -545,11 +628,12 @@ fn interpret_project(files: &[FileInput]) -> Interpreted {
     }
     let mut frozen = frozen.into_iter().peekable();
 
-    // Third pass: validate each file, and report it.
+    // Third pass: report each file, with what the editor says of it.
+    let mut diagnostics = editor_diagnostics(files).into_iter();
     let mut reports = Vec::with_capacity(files.len());
-    let mut schemas = Vec::new();
     for (i, (f, p)) in files.iter().zip(parsed).enumerate() {
         let namespace = p.segments.join("::");
+        let diagnostics = diagnostics.next().unwrap_or_default();
 
         let units = match frozen.peek() {
             Some((at, _)) if *at == i => frozen.next().map(|(_, units)| units),
@@ -560,40 +644,17 @@ fn interpret_project(files: &[FileInput]) -> Interpreted {
                 path: f.path.clone(),
                 namespace,
                 ok: false,
-                diagnostics: p.parse_diags,
+                diagnostics,
                 ir: None,
                 units: 0,
             });
             continue;
         };
 
-        // Validated as `comline build` validates it: through the schema's
-        // `use`s and the package, which is also what knows the official wire
-        // names. `validate` reports warnings through its `Ok` arm - a
-        // deprecation, say. Showing those too matches what `comline build`
-        // prints; only the `Err` arm means the schema would fail to build.
-        let decls = p.decls.as_deref().unwrap_or(&[]);
-        let imports = ProjectImports {
-            declarations: decls,
-            namespace: &p.segments,
-            project: &context,
-        };
-        let (diagnostics, ok) = match validation::validate_with(&units, &imports) {
-            Ok(warnings) => (
-                warnings
-                    .into_iter()
-                    .map(|w| validation_diagnostic(&f.source, w))
-                    .collect(),
-                true,
-            ),
-            Err(errors) => (
-                errors
-                    .into_iter()
-                    .map(|e| validation_diagnostic(&f.source, e))
-                    .collect(),
-                false,
-            ),
-        };
+        // It would build when the editor has no error for it.
+        let ok = !diagnostics
+            .iter()
+            .any(|d| d.severity == Some(DiagnosticSeverity::ERROR));
 
         reports.push(FileReport {
             path: f.path.clone(),
@@ -603,38 +664,8 @@ fn interpret_project(files: &[FileInput]) -> Interpreted {
             ir: Some(format!("{units:#?}")),
             units: units.len(),
         });
-        schemas.push((p.segments.join("/"), units));
     }
-
-    // Each parsed file's schema context holds what it froze, as a build's
-    // does, for the facts.
-    let mut parsed_contexts = context.schema_contexts[own_contexts..].iter();
-    for (_, units) in &schemas {
-        if let Some(schema) = parsed_contexts.next() {
-            *schema.borrow().frozen_schema.borrow_mut() = Some(units.clone());
-        }
-    }
-
-    Interpreted {
-        report: CompileProjectResult { files: reports },
-        schemas,
-        declared,
-        context,
-    }
-}
-
-/// What [`interpret_project`] makes of the file set.
-struct Interpreted {
-    /// Per file: diagnostics and IR.
-    report: CompileProjectResult,
-    /// `(namespace-path, units)` for every file that froze — the shape
-    /// `comline-codegen` wants.
-    schemas: Vec<(String, Vec<FrozenUnit>)>,
-    /// The wire entries the package declares.
-    declared: Vec<ConfigUnit>,
-    /// The package as a build would hold it, each parsed file's schema
-    /// context with its frozen units.
-    context: ProjectContext,
+    CompileProjectResult { files: reports }
 }
 
 /// `chat.ids` → `["chat"]`, `wire/frame.ids` → `["wire", "frame"]`. Falls back
@@ -653,40 +684,6 @@ fn namespace_segments(path: &str) -> Vec<String> {
         vec!["main".to_string()]
     } else {
         segments
-    }
-}
-
-/// One of core's diagnostics as an LSP one. `ValidationError` was folded
-/// into the shared `Diagnostic` type, which carries its own severity and a
-/// `help` line - so a warning is no longer forced to render as an error,
-/// and a "did you mean" suggestion is no longer dropped.
-fn validation_diagnostic(source: &str, error: comline_core::diagnostics::Diagnostic) -> Diagnostic {
-    use comline_core::diagnostics::Severity;
-
-    let range = error
-        .span
-        .map(|(start, end)| byte_range_to_lsp_range(source, start, end))
-        .unwrap_or_default();
-    let severity = error.effective_severity();
-    let mut message = if error.context.is_empty() {
-        error.message
-    } else {
-        format!("{} — {}", error.message, error.context)
-    };
-    if let Some(help) = error.help {
-        message = format!("{message} — {help}");
-    }
-    Diagnostic {
-        range,
-        severity: Some(match severity {
-            Severity::Error => DiagnosticSeverity::ERROR,
-            Severity::Warning => DiagnosticSeverity::WARNING,
-            Severity::Info => DiagnosticSeverity::INFORMATION,
-            Severity::Hint => DiagnosticSeverity::HINT,
-        }),
-        source: Some("comline".to_string()),
-        message,
-        ..Default::default()
     }
 }
 
@@ -869,10 +866,17 @@ pub fn describe_project(files: JsValue) -> JsValue {
             })
         }
     };
-    let frozen = interpret_project(&files).schemas;
-    // The request `comline generation` would build, for the facts and the
-    // connection; `None` while nothing parses.
-    let request = request_for(&files, "rust", "code").ok();
+    // What `comline build` would freeze, and the request `comline
+    // generation` would build from it, for the facts and the connection;
+    // nothing while the package doesn't build.
+    let Ok(context) = build(&files) else {
+        return to_js(&ProjectShape {
+            schemas: vec![],
+            connection: None,
+        });
+    };
+    let frozen = own_schemas(&context);
+    let request = request_from(&context, "rust", "code").ok();
 
     // Struct / enum names across the whole project, so a cross-file type
     // reference still classifies as `ref` (not an opaque scalar).
@@ -898,6 +902,16 @@ pub fn describe_project(files: JsValue) -> JsValue {
         schemas,
         connection,
     })
+}
+
+/// The package's own schemas `context` compiled, without the std ones they
+/// use.
+fn own_schemas(context: &ProjectContext) -> Vec<(String, Vec<FrozenUnit>)> {
+    let (schemas, provenance) = compiled(context);
+    schemas
+        .into_iter()
+        .filter(|(namespace, _)| provenance.get(namespace) == Some(&Provenance::Own))
+        .collect()
 }
 
 /// The package connection of `req`, and each protocol's and call's numbers
@@ -1055,7 +1069,7 @@ fn describe_schema(ns_path: &str, units: &[FrozenUnit], known: &HashSet<&str>) -
 /// `{ name = "jsonrpc@1", ... }` are the same envelope here as everywhere.
 ///
 /// The package's envelope, or core's default (`comline.call@3`), is frozen
-/// into every protocol that names none ([`interpret_project`]); an absent
+/// into every protocol that names none ([`build`]); an absent
 /// one is what it has always meant, `comline.call@2` (`IMPLICIT_ENVELOPE`).
 fn envelope_of(params: &[FrozenUnit]) -> String {
     EnvelopeValue::of_protocol(params)
@@ -1168,40 +1182,44 @@ pub fn semantic_tokens(source: &str) -> JsValue {
     to_js(&semantic_tokens::get_semantic_tokens(source, &uri()))
 }
 
-/// Hover for the active file, also resolving a struct/enum/protocol/const
-/// declared in one of the *other* project files (e.g. via `use other::Thing`)
-/// — a flat, first-match name lookup across `files`, not full `use`-scoped
-/// resolution (same simplification `describe_project`'s `known` set below
-/// already uses for cross-file type references).
+/// Hover for the active file, in the whole package: a name `use`d from one
+/// of the other files, or from std, resolves to its declaration there.
 #[wasm_bindgen]
 pub fn hover(files: JsValue, active_path: &str, line: u32, character: u32) -> JsValue {
-    let files: Vec<FileInput> = match serde_wasm_bindgen::from_value(files) {
-        Ok(f) => f,
-        Err(_) => return to_js(&None::<lsp_types::Hover>),
-    };
-    let Some(active) = files.iter().find(|f| f.path == active_path) else {
-        return to_js(&None::<lsp_types::Hover>);
-    };
-    let other_files: Vec<(Url, String)> = files
-        .iter()
-        .filter(|f| f.path != active_path)
-        .map(|f| (file_uri(&f.path), f.source.clone()))
-        .collect();
-    to_js(&hover_h::get_hover_info_with_project(
-        &active.source,
-        &file_uri(&active.path),
+    let files: Vec<FileInput> = serde_wasm_bindgen::from_value(files).unwrap_or_default();
+    to_js(&hover_in(&files, active_path, Position { line, character }))
+}
+
+fn hover_in(
+    files: &[FileInput],
+    active_path: &str,
+    position: Position,
+) -> Option<lsp_types::Hover> {
+    let (active, others) = active_in_package(files, active_path)?;
+    hover_h::get_hover_info_with_project(&active.text, &active.uri, position, &others)
+}
+
+/// Completions for the active file, in the whole package: a type another
+/// file or std declares is offered too, with the `use` it needs.
+#[wasm_bindgen]
+pub fn completions(files: JsValue, active_path: &str, line: u32, character: u32) -> JsValue {
+    let files: Vec<FileInput> = serde_wasm_bindgen::from_value(files).unwrap_or_default();
+    to_js(&completions_in(
+        &files,
+        active_path,
         Position { line, character },
-        &other_files,
     ))
 }
 
-#[wasm_bindgen]
-pub fn completions(source: &str, line: u32, character: u32) -> JsValue {
-    to_js(&completion::get_completions(
-        source,
-        &uri(),
-        Position { line, character },
-    ))
+fn completions_in(
+    files: &[FileInput],
+    active_path: &str,
+    position: Position,
+) -> Vec<lsp_types::CompletionItem> {
+    let Some((active, others)) = active_in_package(files, active_path) else {
+        return vec![];
+    };
+    completion::get_completions_with_project(&active.text, &active.uri, position, &others)
 }
 
 fn to_js<T: Serialize>(value: &T) -> JsValue {
@@ -1245,10 +1263,7 @@ mod tests {
             message: "no".into(),
         })
         .unwrap();
-        assert_eq!(
-            checked_files(&error).unwrap_err(),
-            "the generator: no"
-        );
+        assert_eq!(checked_files(&error).unwrap_err(), "the generator: no");
         assert!(checked_files(b"not cbor")
             .unwrap_err()
             .contains("doesn't decode"));
@@ -1432,9 +1447,10 @@ mod tests {
     fn a_type_alias_is_described_and_references_to_it_are_refs() {
         let files = vec![FileInput {
             path: "alias.ids".to_string(),
-            source: "type Handle = string\n\nstruct Account {\n    owner: Handle\n}\n".to_string(),
+            source: "type Handle = char[max 32]\n\nstruct Account {\n    owner: Handle\n}\n"
+                .to_string(),
         }];
-        let frozen = interpret_project(&files).schemas;
+        let frozen = own_schemas(&build(&files).unwrap());
         let known: HashSet<&str> = frozen
             .iter()
             .flat_map(|(_, units)| units.iter())
@@ -1479,7 +1495,7 @@ mod tests {
     fn chat() -> Vec<FileInput> {
         vec![FileInput {
             path: "chat.ids".to_string(),
-            source: "protocol Chat {\n    function send(text: string) -> bool;\n    function leave();\n}\n\n\
+            source: "protocol Chat {\n    function send(text: char[max 64]) -> bool;\n    function leave();\n}\n\n\
                      protocol Presence {\n    function ping();\n}\n"
                 .to_string(),
         }]
@@ -1487,13 +1503,10 @@ mod tests {
 
     #[test]
     fn a_package_taking_the_defaults_runs_call3_and_handshake2() {
-        let interpreted = interpret_project(&chat());
-        assert!(
-            interpreted.report.files[0].ok,
-            "{:?}",
-            interpreted.report.files[0].diagnostics
-        );
-        let (_, units) = &interpreted.schemas[0];
+        let report = interpret_project(&chat());
+        assert!(report.files[0].ok, "{:?}", report.files[0].diagnostics);
+        let schemas = own_schemas(&build(&chat()).unwrap());
+        let (_, units) = &schemas[0];
         for unit in units {
             if let FrozenUnit::Protocol(unit_items::Protocol {
                 name, parameters, ..
@@ -1544,7 +1557,9 @@ mod tests {
     fn a_package_off_the_defaults_needs_no_facts() {
         let files = vec![FileInput {
             path: "rpc.ids".to_string(),
-            source: "@envelope = \"jsonrpc@1\"\nprotocol Rpc {\n    function ping();\n}\n".to_string(),
+            source: "@envelope = \"jsonrpc@1\"\nprotocol Rpc {\n    function ping();\n}\n\n\
+                     settings {\n    annotations.envelope.allowed = true\n}\n"
+                .to_string(),
         }];
         let req = request_for(&files, "rust", "code").unwrap();
         assert!(req.facts.is_none());
@@ -1554,7 +1569,7 @@ mod tests {
     #[test]
     fn the_description_carries_wire_numbers_and_the_handshake2_hello() {
         let req = request_for(&chat(), "rust", "code").unwrap();
-        let frozen = interpret_project(&chat()).schemas;
+        let frozen = own_schemas(&build(&chat()).unwrap());
         let known = HashSet::new();
         let mut schemas: Vec<SchemaShape> = frozen
             .iter()
@@ -1584,5 +1599,103 @@ mod tests {
             .map(|f| f["call"].clone())
             .collect();
         assert_eq!(calls, vec![serde_json::json!(0), serde_json::json!(1)]);
+    }
+
+    fn file(path: &str, source: &str) -> FileInput {
+        FileInput {
+            path: path.to_string(),
+            source: source.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_file_has_the_editors_diagnostics() {
+        // `comline build` refuses a `string` with no maximum; core's
+        // validation alone, which the playground ran, didn't.
+        let report =
+            interpret_project(&[file("chat.ids", "struct Message {\n    body: string\n}\n")]);
+        let chat = &report.files[0];
+        assert!(!chat.ok);
+        assert!(
+            chat.diagnostics.iter().any(|d| {
+                d.code
+                    == Some(lsp_types::NumberOrString::String(
+                        "bounds::unbounded".into(),
+                    ))
+            }),
+            "{:?}",
+            chat.diagnostics
+        );
+        assert!(chat.ir.is_some(), "its IR shows all the same");
+    }
+
+    #[test]
+    fn a_package_that_doesnt_build_generates_nothing() {
+        let files = [file(
+            "chat.ids",
+            "protocol Chat {\n    function send(text: string);\n}\n",
+        )];
+        let error = request_for(&files, "rust", "code").unwrap_err();
+        assert!(error.starts_with("the package doesn't build"), "{error}");
+        assert!(own_schemas_or_none(&files).is_none());
+    }
+
+    fn own_schemas_or_none(files: &[FileInput]) -> Option<Vec<(String, Vec<FrozenUnit>)>> {
+        build(files).ok().map(|context| own_schemas(&context))
+    }
+
+    #[test]
+    fn a_package_using_std_builds_and_generates_without_describing_std() {
+        let files = [file(
+            "exchange.ids",
+            "use std::http::{Request, Response}\n\n\
+             protocol Proxy {\n    function forward(request: Request) -> Response;\n}\n",
+        )];
+        let report = interpret_project(&files);
+        assert!(report.files[0].ok, "{:?}", report.files[0].diagnostics);
+        for target in ["rust", "typescript"] {
+            let req = request_for(&files, target, "code").unwrap();
+            generate(&req).unwrap_or_else(|e| panic!("{target}: {e}"));
+        }
+        let schemas = own_schemas_or_none(&files).unwrap();
+        let namespaces: Vec<&str> = schemas.iter().map(|(ns, _)| ns.as_str()).collect();
+        assert_eq!(namespaces, ["exchange"]);
+    }
+
+    #[test]
+    fn completion_offers_another_files_type_with_its_use() {
+        let files = [
+            file("types.ids", "struct Message {\n    body: char[max 64]\n}\n"),
+            file(
+                "chat.ids",
+                "protocol Chat {\n    function send(m: Mes);\n}\n",
+            ),
+        ];
+        let items = completions_in(&files, "chat.ids", Position::new(1, 23));
+        let message = items
+            .iter()
+            .find(|i| i.label == "Message")
+            .unwrap_or_else(|| panic!("{:?}", items.iter().map(|i| &i.label).collect::<Vec<_>>()));
+        let edits = message.additional_text_edits.as_deref().unwrap_or_default();
+        assert!(
+            edits
+                .iter()
+                .any(|e| e.new_text.contains("use package::types")),
+            "{edits:?}"
+        );
+    }
+
+    #[test]
+    fn hover_resolves_a_type_another_file_declares() {
+        let files = [
+            file("types.ids", "/// A chat line.\nstruct Message {\n    body: char[max 64]\n}\n"),
+            file(
+                "chat.ids",
+                "use package::types::Message\n\nprotocol Chat {\n    function send(m: Message);\n}\n",
+            ),
+        ];
+        let hover = hover_in(&files, "chat.ids", Position::new(3, 22)).expect("a hover");
+        let text = serde_json::to_string(&hover.contents).unwrap();
+        assert!(text.contains("A chat line."), "{text}");
     }
 }

@@ -20,12 +20,12 @@ await initEditor(
 await initSim(readFileSync(simWasm));
 
 const CHAT = `struct Message {
-    body: string
+    body: char[max 64]
     seq: u64
 }
 
 protocol Chat {
-    function send(text: string) -> Message;
+    function send(text: char[max 64]) -> Message;
 }
 `;
 

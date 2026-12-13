@@ -116,7 +116,7 @@ export function typeLabel(ty: TypeRef): string {
     case "ref":
       return ty.name;
     case "array":
-      return `${typeLabel(ty.of)}[${ty.len ?? ""}]`;
+      return `${typeLabel(ty.of)}[${ty.len ?? (ty.max === undefined ? "" : `max ${ty.max}`)}]`;
     case "union":
       return ty.of.map(typeLabel).join(" | ");
   }
