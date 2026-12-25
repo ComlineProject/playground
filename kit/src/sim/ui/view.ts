@@ -1784,7 +1784,7 @@ function opt(value: string, text: string, selected = false): HTMLOptionElement {
 
 /** A playground package has no history: its wire numbers and lines are a first version's. */
 const PROVISIONAL =
-  "wire numbers and lines are a first version's — provisional, as a first build's are until `comline release`";
+  "wire numbers and lines are a first version's — provisional, as a first build's are until `comline package release`";
 
 /** `comline.handshake@2 (exchange = offer, ...)`, or the handshake's name alone. */
 function handshakeLabel(c: { handshake: string; params?: Record<string, string> }): string {

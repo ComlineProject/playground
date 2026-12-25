@@ -4,7 +4,7 @@
 //!
 //! Multi-file: the editor holds a set of virtual schema files. A file's name
 //! (minus a schema extension, split on `/`) is its namespace, so `use
-//! other::Thing` resolves *across* files the same way `comline build` resolves
+//! other::Thing` resolves *across* files the same way `comline package build` resolves
 //! it inside a package.
 //!
 //! - [`compile_project`]  — parse + freeze every file with cross-file `use`
@@ -66,7 +66,7 @@ use lsp_types::{Diagnostic, DiagnosticSeverity, Position, Range, Url};
 ///
 /// It states no `wire`, so the playground's package takes core's defaults,
 /// `comline.call@3` and `comline.handshake@2`. `comline.handshake@2` identifies a
-/// package by its `id`, which `comline build` writes into a real package's
+/// package by its `id`, which `comline package build` writes into a real package's
 /// config.idp; the playground has no disk to write one to, so every
 /// playground package shares this fixed one ([`PACKAGE_ID`]). A fixed id
 /// keeps the generated code the same from one visit to the next.
@@ -82,7 +82,7 @@ pub const PACKAGE_ID: &str = "706c617967726f756e64000000000000";
 
 /// The version a playground package's facts are of: a first version's, as
 /// it has no history. Its numbers are provisional, as a first build's are
-/// until `comline release`.
+/// until `comline package release`.
 const PACKAGE_VERSION: &str = "0.1.0";
 
 fn uri() -> Url {
@@ -432,7 +432,7 @@ fn request_for(files: &[FileInput], target: &str, mode: &str) -> Result<Generate
     request_from(&build(files)?, target, mode)
 }
 
-/// The package as `comline build` compiles it, from memory
+/// The package as `comline package build` compiles it, from memory
 /// ([`PackageSources`]): [`CONGREGATION`] as its `config.idp`, each file in
 /// its namespace, and the std schemas they use. The build's error when it
 /// wouldn't build, as `comline generation` refuses to generate then.
@@ -526,7 +526,7 @@ fn first_facts(context: &ProjectContext) -> Result<comline_codegen::facts::Packa
 /// for the package to build ([`build`]).
 ///
 /// The package's envelope and handshake (its own, or core's defaults) are
-/// frozen into every protocol that doesn't write one, as `comline build`
+/// frozen into every protocol that doesn't write one, as `comline package build`
 /// does, so the IR shows what the wire runs.
 fn interpret_project(files: &[FileInput]) -> CompileProjectResult {
     let mut context =
@@ -573,7 +573,7 @@ fn interpret_project(files: &[FileInput]) -> CompileProjectResult {
                 &p.segments,
                 &context,
             );
-            // Match `comline build`: a leading `Namespace` unit before validation.
+            // Match `comline package build`: a leading `Namespace` unit before validation.
             units.insert(0, FrozenUnit::Namespace(p.segments.join("::")));
             Some(units)
         })
@@ -832,7 +832,7 @@ pub fn describe_project(files: JsValue) -> JsValue {
             })
         }
     };
-    // What `comline build` would freeze, and the request `comline
+    // What `comline package build` would freeze, and the request `comline
     // generation` would build from it, for the facts and the connection;
     // nothing while the package doesn't build.
     let Ok(context) = build(&files) else {
@@ -1578,7 +1578,7 @@ mod tests {
 
     #[test]
     fn a_file_has_the_editors_diagnostics() {
-        // `comline build` refuses a `string` with no maximum; core's
+        // `comline package build` refuses a `string` with no maximum; core's
         // validation alone, which the playground ran, didn't.
         let report =
             interpret_project(&[file("chat.ids", "struct Message {\n    body: string\n}\n")]);

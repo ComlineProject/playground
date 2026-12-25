@@ -11,7 +11,7 @@ publish = false
 
 [dependencies]
 # The rev wasm/Cargo.toml pins, so the protocol and IR format match.
-comline-codegen = { git = "https://github.com/ComlineProject/generation", rev = "24a328574e27cee37b46a0c69e65f9eb87f0f568" }
+comline-codegen = { git = "https://github.com/ComlineProject/generation", rev = "93cc322326201218f4e476e95745ffe8b16e7353" }
 
 [profile.release]
 opt-level = "s"

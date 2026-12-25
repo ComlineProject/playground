@@ -15,7 +15,7 @@ wasm/     comline-playground-wasm — the editor's Rust crate, wasm-bindgen surf
                                     the diagnostics comline-lsp gives the same
                                     package (bounds, settings, imports, ...)
             generate_project(files, target, mode) -> { files, error }, from what
-                                    `comline build` compiles (core's
+                                    `comline package build` compiles (core's
                                     PackageSources, std included); a package
                                     that doesn't build generates nothing
             encode_request / decode_response  — the same request, for an

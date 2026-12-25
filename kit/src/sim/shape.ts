@@ -19,7 +19,7 @@ export interface ConnectionShape {
   /**
    * Under `comline.handshake@2`: the encoded `Hello` each end sends, hex. A playground
    * package has no history, so its numbers and lines are a first version's:
-   * provisional, as a first build's are until `comline release`.
+   * provisional, as a first build's are until `comline package release`.
    */
   hello?: string;
 }

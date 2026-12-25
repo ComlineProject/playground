@@ -4,7 +4,7 @@
 /// call the language server's handlers verbatim, so the editor matches
 /// `comline-lsp`; `compileProject` / `generateProject` / `describeProject` run
 /// the schema set as one package, so cross-file `use` resolves the way
-/// `comline build` resolves it.
+/// `comline package build` resolves it.
 
 import init, {
   compile_project,
