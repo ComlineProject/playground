@@ -4,6 +4,7 @@
 //! `tests/fixtures/generators/src/bin/hostile.rs`, with the modes the
 //! playground's runner tests need.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 
 use comline_codegen::protocol::{
@@ -42,6 +43,7 @@ fn describe(mode: &str) -> Response {
                 forward_compatible: true,
             },
             support: vec![],
+            docs: BTreeMap::new(),
         }],
         protocols: (protocol, protocol),
         ir_formats: vec![IR_FORMAT],
@@ -68,6 +70,7 @@ fn generate(mode: &str) -> Response {
                             contents: format!("// {}", big.len()).into_bytes(),
                         }],
                         diagnostics: vec![],
+                        fingerprint: None,
                     })
                 }
                 Err(e) => Response::Error {
@@ -94,6 +97,7 @@ fn generate(mode: &str) -> Response {
                 })
                 .collect(),
             diagnostics: vec![],
+            fingerprint: None,
         }),
         "fine" => Response::Generate(Generated {
             files: vec![FileOut {
@@ -101,6 +105,7 @@ fn generate(mode: &str) -> Response {
                 contents: b"// fine".to_vec(),
             }],
             diagnostics: vec![],
+            fingerprint: None,
         }),
         other => Response::Error {
             message: format!("unknown mode `{other}`"),
