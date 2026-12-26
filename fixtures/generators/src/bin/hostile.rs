@@ -36,6 +36,7 @@ fn describe(mode: &str) -> Response {
         languages: vec![LanguageInfo {
             id: if mode == "elsewhere" { "go" } else { "rust" }.into(),
             ext: "rs".into(),
+            version: String::new(),
             versions: VersionsInfo {
                 floor: if mode == "future" { "9.0.0" } else { "1.0.0" }.into(),
                 changes: vec![],

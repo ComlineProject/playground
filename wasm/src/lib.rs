@@ -48,6 +48,7 @@ use comline_codegen::request::{self, PackageVersion};
 use comline_codegen::{GenerateRequest, Registry};
 
 use comline_core::schema::ir::package_wire::apply_package_wire;
+use comline_language_server::analysis::components;
 use comline_language_server::analysis::diagnostics::{
     generate_diagnostics, project_diagnostics_with,
 };
@@ -153,6 +154,9 @@ fn editor_diagnostics(files: &[FileInput]) -> Vec<Vec<Diagnostic>> {
 #[wasm_bindgen(start)]
 pub fn start() {
     console_error_panic_hook::set_once();
+    // The language server reads the generators that are installed, and a
+    // browser has none: these are the ones it can count on.
+    components::provide(generator_registry());
 }
 
 // ── multi-file compile ───────────────────────────────────────────────────
@@ -389,8 +393,8 @@ fn target_language(target: &str) -> Result<(&'static str, &'static str), String>
     }
 }
 
-/// The generators this playground has: the CLI's built-ins, each
-/// registering itself as it does in the CLI.
+/// The generators this playground has: Comline's own, linked, as a browser
+/// can't install them.
 fn generator_registry() -> Registry {
     let mut registry = Registry::new();
     comline_codegen_rust::register(&mut registry);
@@ -399,7 +403,7 @@ fn generator_registry() -> Registry {
 }
 
 /// What the linked generator for `req`'s target generates from it, picked
-/// as `comline generation` picks a built-in.
+/// as `comline generation` picks an installed one.
 fn generate(req: &GenerateRequest) -> Result<Vec<comline_codegen::GeneratedFile>, String> {
     let resolved = generator_registry()
         .resolve(&req.target.language, &req.target.version)
@@ -1247,6 +1251,7 @@ mod tests {
             .map(|(id, floor)| LanguageInfo {
                 id: id.to_string(),
                 ext: "x".into(),
+                version: String::new(),
                 versions: protocol::VersionsInfo {
                     floor: floor.to_string(),
                     changes: vec![],
