@@ -48,16 +48,13 @@ use comline_codegen::request::{self, PackageVersion};
 use comline_codegen::{GenerateRequest, Registry};
 
 use comline_core::schema::ir::package_wire::apply_package_wire;
-use comline_language_server::analysis::components;
-use comline_language_server::analysis::diagnostics::{
-    generate_diagnostics, project_diagnostics_with,
-};
-use comline_language_server::analysis::names::Names;
-use comline_language_server::analysis::project::Project;
-use comline_language_server::analysis::source::SourceFile;
-use comline_language_server::analysis::stdlib;
-use comline_language_server::handlers::{completion, hovers::ids as hover_h, semantic_tokens};
+use comline_language_server::core_diagnostics::generate_diagnostics;
+use comline_language_server::files::schema::diagnostics::project_diagnostics_with;
+use comline_language_server::files::schema::{completion, hover as hover_h, semantic_tokens};
 use comline_language_server::parser;
+use comline_language_server::project::names::Names;
+use comline_language_server::project::source::SourceFile;
+use comline_language_server::project::{components, stdlib, Project};
 
 use lsp_types::{Diagnostic, DiagnosticSeverity, Position, Range, Url};
 
