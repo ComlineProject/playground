@@ -22,8 +22,6 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { Worker } from "node:worker_threads";
 
-import examples from "comline-examples";
-
 import initEditor, { decode_response, encode_describe, generate_project } from "comline-web-kit/editor-wasm";
 import {
   generateWithWasiGenerator,
@@ -35,6 +33,7 @@ import {
   type RunOptions,
 } from "./wasi-generator.ts";
 import type { GuestResult } from "./wasi-generator-guest.ts";
+import { loadExamples } from "../examples.ts";
 
 await initEditor(
   readFileSync(fileURLToPath(import.meta.resolve("comline-web-kit/editor-wasm/bg.wasm"))),
@@ -63,11 +62,6 @@ function nodeWorker(): GuestWorker {
 
 const run: RunOptions = { worker: nodeWorker };
 
-interface Example {
-  id: string;
-  files: { name: string; source: string }[];
-}
-
 function wasmFrom(variable: string): { skip: string | false; bytes: Uint8Array | null } {
   const path = process.env[variable];
   // CI builds the generators, so there it's never skipped.
@@ -81,7 +75,7 @@ const generator = real.bytes ? await prepareGenerator(real.bytes) : null;
 
 const schema = [{ path: "chat.ids", source: "struct S {\n    a: u8\n}\n" }];
 
-for (const ex of examples as Example[]) {
+for (const ex of loadExamples()) {
   for (const mode of ["code", "lib"]) {
     test(`example "${ex.id}" (${mode}): the WASI generator matches the linked one`, { skip: real.skip }, async () => {
       const files = ex.files.map((f) => ({ path: f.name, source: f.source }));
