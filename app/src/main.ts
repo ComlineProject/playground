@@ -17,19 +17,9 @@ import {
 import { createSim, loadSim, type SimView } from "comline-web-kit/sim";
 import { loadScripted } from "comline-web-kit/sim/scripted";
 import "comline-web-kit/sim.css";
-import examplesData from "comline-examples";
+import EXAMPLES from "virtual:examples";
 
-// ── examples ────────────────────────────────────────────────────────────
-// `.ids` projects from ComlineProject/examples (a git dependency; bundled to
-// one JSON in its `prepare`). The first is what a fresh visit opens.
-interface Example {
-  id: string;
-  title: string;
-  blurb: string;
-  entry: string;
-  files: { name: string; source: string }[];
-}
-const EXAMPLES = examplesData as Example[];
+import type { Example } from "./examples.ts";
 
 // ── virtual file set ────────────────────────────────────────────────────
 interface SchemaFile {

@@ -56,7 +56,10 @@ kit/      comline-web-kit — what the playground shares with the tutorial and
           only when a `script` behaviour is picked). `kit/pkg-editor/` is the
           editor WASM, built by `yarn wasm` (or the kit's `prepack`).
 app/      the playground site (Vite): files, tabs, problems, generated
-          output and examples around the kit's editor and simulate view
+          output and examples around the kit's editor and simulate view.
+          The examples are packages from ComlineProject/examples, a git
+          dependency; `app/src/examples.ts` is the menu: which ones, in what
+          order, and what to try with each
 fixtures/generators/   a hostile WASI generator (one misbehaviour per
                        name) for app/src/wasi-generator.test.ts
 .github/workflows/deploy.yml   build editor WASM → yarn install (builds the sim
