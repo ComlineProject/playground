@@ -46,8 +46,9 @@ const workerEntry = new URL("./wasi-generator.node-worker.ts", import.meta.url).
 function nodeWorker(): GuestWorker {
   // Through tsx's API: Node doesn't load a `.ts` worker entry by itself.
   const worker = new Worker(
-    `import(${JSON.stringify(tsxApi)}).then((tsx) => tsx.tsImport(${JSON.stringify(workerEntry)}, ${JSON.stringify(workerEntry)}));`,
-    { eval: true, execArgv: [] },
+    `const { tsxApi, workerEntry } = require("node:worker_threads").workerData;
+     import(tsxApi).then((tsx) => tsx.tsImport(workerEntry, workerEntry));`,
+    { eval: true, execArgv: [], workerData: { tsxApi, workerEntry } },
   );
   return {
     run: (call) =>
