@@ -11,5 +11,8 @@
     "build": "yarn workspace comline-playground build",
     "test": "yarn workspace comline-web-kit test && yarn workspace comline-playground test"
   },
-  "packageManager": "yarn@4.18.0"
+  "packageManager": "yarn@4.18.0",
+  "resolutions": {
+    "htmlparser2@npm:^10.1.0": "^12.0.0"
+  }
 }
